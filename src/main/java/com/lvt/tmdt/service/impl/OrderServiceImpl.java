@@ -51,6 +51,9 @@ public class OrderServiceImpl implements OrderService {
     @Autowired
     private com.lvt.tmdt.service.intf.EmailService emailService;
 
+    @Autowired
+    private PaymentRepository paymentRepository;
+
     @Override
     @Transactional
     public OrderResponse placeOrder(Integer userId, OrderRequest request) {
@@ -165,6 +168,14 @@ public class OrderServiceImpl implements OrderService {
             order.getShopOrders().add(shopOrder);
         }
         Order savedOrder = orderRepository.save(order);
+
+        Payment payment = Payment.builder()
+                .order(savedOrder)
+                .paymentMethod(savedOrder.getPaymentMethod().name())
+                .amount(savedOrder.getTotalAmount())
+                .paymentStatus(savedOrder.getPaymentMethod() == PaymentMethod.COD ? "UNPAID" : "PENDING")
+                .build();
+        paymentRepository.save(payment);
 
         for (ShopOrder shopOrder : savedOrder.getShopOrders()) {
             StringBuilder contentBuilder = new StringBuilder();

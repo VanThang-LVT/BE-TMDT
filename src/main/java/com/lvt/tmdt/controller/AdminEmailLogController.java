@@ -1,5 +1,6 @@
 package com.lvt.tmdt.controller;
 
+import com.lvt.tmdt.dto.ApiResponse;
 import com.lvt.tmdt.dto.response.EmailLogResponse;
 import com.lvt.tmdt.service.intf.EmailService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,11 +18,12 @@ public class AdminEmailLogController {
     private EmailService emailService;
 
     @GetMapping
-    public ResponseEntity<Page<EmailLogResponse>> getAllEmailLogs(
+    public ResponseEntity<ApiResponse<Page<EmailLogResponse>>> getAllEmailLogs(
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String status,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
-        return ResponseEntity.ok(emailService.getAllEmailLogs(keyword, status, page, size));
+        Page<EmailLogResponse> emailLogs = emailService.getAllEmailLogs(keyword, status, page, size);
+        return ResponseEntity.ok(ApiResponse.success("Lấy danh sách nhật ký email thành công", emailLogs));
     }
 }

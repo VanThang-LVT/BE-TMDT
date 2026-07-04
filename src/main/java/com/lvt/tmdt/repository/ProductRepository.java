@@ -1,6 +1,9 @@
 package com.lvt.tmdt.repository;
 
 import com.lvt.tmdt.entity.Product;
+import com.lvt.tmdt.enums.ProductStatus;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
@@ -26,6 +29,18 @@ public interface ProductRepository extends JpaRepository<Product, Integer> {
             "LIKE LOWER(CONCAT('%', :keyword, '%')) " +
             "OR LOWER(p.shop.shopName) LIKE LOWER(CONCAT('%', :keyword, '%'))")
     List<Product> searchForAdmin(@Param("keyword") String keyword);
+
+    @Query("SELECT p " +
+            "FROM Product p " +
+            "WHERE p.status != 'DELETED' " +
+            "AND (:status IS NULL OR p.status = :status) " +
+            "AND (:keyword IS NULL " +
+            "     OR LOWER(p.productName) LIKE LOWER(CONCAT('%', :keyword, '%')) " +
+            "     OR LOWER(p.shop.shopName) LIKE LOWER(CONCAT('%', :keyword, '%')))")
+    Page<Product> searchProductsForAdmin(
+            @Param("keyword") String keyword,
+            @Param("status") ProductStatus status,
+            Pageable pageable);
 
     @Query("SELECT p " +
             "FROM Product p " +

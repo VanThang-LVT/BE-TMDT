@@ -9,7 +9,11 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import com.lvt.tmdt.repository.OrderRepository;
+import com.lvt.tmdt.repository.PaymentRepository;
+import com.lvt.tmdt.repository.PaymentTransactionRepository;
 import com.lvt.tmdt.entity.Order;
+import com.lvt.tmdt.entity.Payment;
+import com.lvt.tmdt.entity.PaymentTransaction;
 import com.lvt.tmdt.enums.OrderStatus;
 import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
@@ -28,6 +32,8 @@ public class PaymentController {
     private final VNPayConfig vnPayConfig;
     private final OrderRepository orderRepository;
     private final EmailService emailService;
+    private final PaymentRepository paymentRepository;
+    private final PaymentTransactionRepository paymentTransactionRepository;
 
     @GetMapping("/create_payment")
     public ResponseEntity<?> createPayment(HttpServletRequest request,
@@ -140,11 +146,38 @@ public class PaymentController {
                         boolean checkOrderStatus = order.getOrderStatus() == OrderStatus.PENDING;
 
                         if (checkOrderStatus) {
-                            if ("00".equals(request.getParameter("vnp_ResponseCode"))) {
+                            String vnp_ResponseCode = request.getParameter("vnp_ResponseCode");
+                            String vnp_TransactionNo = request.getParameter("vnp_TransactionNo");
+
+                            Payment payment = paymentRepository.findByOrder(order).orElse(null);
+                            if (payment == null) {
+                                payment = Payment.builder()
+                                        .order(order)
+                                        .paymentMethod(order.getPaymentMethod().name())
+                                        .amount(order.getTotalAmount())
+                                        .paymentStatus("PENDING")
+                                        .build();
+                                payment = paymentRepository.save(payment);
+                            }
+
+                            if ("00".equals(vnp_ResponseCode)) {
                                 order.setOrderStatus(OrderStatus.PAID);
                                 orderRepository.save(order);
 
-                                // Gửi email xác nhận sau khi VNPay thanh toán thành công
+                                payment.setPaymentStatus("PAID");
+                                payment.setTransactionCode(vnp_TransactionNo);
+                                payment.setPaidAt(java.time.LocalDateTime.now());
+                                paymentRepository.save(payment);
+
+                                PaymentTransaction transaction = PaymentTransaction.builder()
+                                        .payment(payment)
+                                        .gatewayName("VNPAY")
+                                        .gatewayTransactionCode(vnp_TransactionNo)
+                                        .amount(java.math.BigDecimal.valueOf(vnpAmount).divide(java.math.BigDecimal.valueOf(100)))
+                                        .transactionStatus("SUCCESS")
+                                        .build();
+                                paymentTransactionRepository.save(transaction);
+
                                 new Thread(() -> {
                                     try {
                                         emailService.sendOrderConfirmationEmail(order.getOrderId());
@@ -156,6 +189,18 @@ public class PaymentController {
                                 response.put("code", "00");
                                 response.put("message", "Giao dịch thành công");
                             } else {
+                                payment.setPaymentStatus("FAILED");
+                                paymentRepository.save(payment);
+
+                                PaymentTransaction transaction = PaymentTransaction.builder()
+                                        .payment(payment)
+                                        .gatewayName("VNPAY")
+                                        .gatewayTransactionCode(vnp_TransactionNo)
+                                        .amount(java.math.BigDecimal.valueOf(vnpAmount).divide(java.math.BigDecimal.valueOf(100)))
+                                        .transactionStatus("FAILED")
+                                        .build();
+                                paymentTransactionRepository.save(transaction);
+
                                 response.put("code", "01");
                                 response.put("message", "Giao dịch thất bại hoặc bị hủy");
                             }

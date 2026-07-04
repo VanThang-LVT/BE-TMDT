@@ -2,6 +2,7 @@ package com.lvt.tmdt.service.intf;
 
 import com.lvt.tmdt.dto.request.ProductRequest;
 import com.lvt.tmdt.dto.response.ProductResponse;
+import org.springframework.data.domain.Page;
 
 import org.springframework.web.multipart.MultipartFile;
 import java.util.List;
@@ -11,7 +12,7 @@ public interface ProductService {
     List<ProductResponse> getProductsBySeller(Integer userId, String keyword);
     ProductResponse updateProduct(Integer productId, ProductRequest request, Integer userId, List<MultipartFile> images);
     void deleteProduct(Integer productId, Integer userId);
-    List<ProductResponse> getAllProductsForAdmin(String keyword);
+    Page<ProductResponse> getAllProductsForAdmin(String keyword, String status, int page, int size);
     ProductResponse approveProduct(Integer productId);
     ProductResponse rejectProduct(Integer productId, String reason);
     List<ProductResponse> getAllActiveProducts(String keyword, Short categoryId);
