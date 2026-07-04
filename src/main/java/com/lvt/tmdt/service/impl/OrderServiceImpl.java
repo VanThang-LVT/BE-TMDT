@@ -19,6 +19,7 @@ import com.lvt.tmdt.repository.ProductVariantRepository;
 import com.lvt.tmdt.repository.ShopOrderRepository;
 import com.lvt.tmdt.repository.ShopRepository;
 import com.lvt.tmdt.repository.UserRepository;
+import com.lvt.tmdt.repository.PaymentRepository;
 import com.lvt.tmdt.service.intf.OrderService;
 import com.lvt.tmdt.service.intf.EmailService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -75,6 +76,9 @@ public class OrderServiceImpl implements OrderService {
 
     @Autowired
     private OrderStatusHistoryRepository orderStatusHistoryRepository;
+
+    @Autowired
+    private PaymentRepository paymentRepository;
 
     @Override
     @Transactional
@@ -191,6 +195,13 @@ public class OrderServiceImpl implements OrderService {
         }
         Order savedOrder = orderRepository.save(order);
 
+        Payment payment = Payment.builder()
+                .order(savedOrder)
+                .paymentMethod(savedOrder.getPaymentMethod().name())
+                .amount(savedOrder.getTotalAmount())
+                .paymentStatus(savedOrder.getPaymentMethod() == PaymentMethod.COD ? "UNPAID" : "PENDING")
+                .build();
+        paymentRepository.save(payment);
 
         if (savedOrder.getPaymentMethod() == PaymentMethod.COD) {
             for (ShopOrder shopOrder : savedOrder.getShopOrders()) {

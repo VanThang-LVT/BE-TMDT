@@ -2,6 +2,10 @@ package com.lvt.tmdt.service.impl;
 
 import com.lvt.tmdt.dto.request.ProductRequest;
 import com.lvt.tmdt.dto.response.ProductResponse;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import com.lvt.tmdt.entity.Category;
 import com.lvt.tmdt.entity.CategoryAttribute;
 import com.lvt.tmdt.entity.Product;
@@ -465,17 +469,23 @@ public class ProductServiceImpl implements ProductService {
     }
 
     @Override
-    public List<ProductResponse> getAllProductsForAdmin(String keyword) {
-        List<Product> products;
-        if (keyword != null && !keyword.trim().isEmpty()) {
-            products = productRepository.searchForAdmin(keyword.trim());
-        } else {
-            products = productRepository.findAll();
+    public Page<ProductResponse> getAllProductsForAdmin(String keyword, String status, int page, int size) {
+        Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
+        ProductStatus productStatus = null;
+        if (status != null && !status.trim().isEmpty()) {
+            try {
+                productStatus = ProductStatus.valueOf(status.trim().toUpperCase());
+            } catch (IllegalArgumentException e) {
+
+            }
         }
-        return products.stream()
-                .filter(p -> p.getStatus() != ProductStatus.DELETED)
-                .map(productMapper::mapToResponse)
-                .collect(Collectors.toList());
+        
+        Page<Product> products = productRepository.searchProductsForAdmin(
+                keyword != null && !keyword.trim().isEmpty() ? keyword.trim() : null,
+                productStatus,
+                pageable
+        );
+        return products.map(productMapper::mapToResponse);
     }
 
     @Override
