@@ -25,27 +25,32 @@ import com.lvt.tmdt.repository.CategoryAttributeRepository;
 import com.lvt.tmdt.repository.ProductImageRepository;
 import com.lvt.tmdt.service.intf.ProductService;
 import com.lvt.tmdt.service.intf.NotificationService;
+import com.lvt.tmdt.service.intf.AISearchClientService;
 import com.lvt.tmdt.mapper.ProductMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.scheduling.annotation.Async;
 
 import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
+import java.util.*;
 import java.util.stream.Collectors;
 
 import org.springframework.transaction.annotation.Transactional;
 import lombok.extern.slf4j.Slf4j;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+
+import static java.util.concurrent.CompletableFuture.runAsync;
 
 @Service
 @Transactional
 @Slf4j
 public class ProductServiceImpl implements ProductService {
+
+
+    private static final Executor AI_EXECUTOR = Executors.newFixedThreadPool(2);
 
     @Autowired
     private ProductRepository productRepository;
@@ -76,6 +81,12 @@ public class ProductServiceImpl implements ProductService {
 
     @Autowired
     private NotificationService notificationService;
+
+    @Autowired
+    private AISearchClientService aiSearchClientService;
+
+    @Autowired
+    private AIEnrichmentService aiEnrichmentService;
 
     @Override
     public ProductResponse createProduct(ProductRequest request, Integer userId, List<MultipartFile> images) {
@@ -113,6 +124,7 @@ public class ProductServiceImpl implements ProductService {
                             finalSaved);
                     if (val != null) {
                         productAttributeValueRepository.save(val);
+                        finalSaved.getAttributeValues().add(val);
                     }
                 });
             }
@@ -124,21 +136,23 @@ public class ProductServiceImpl implements ProductService {
                 variant.setProduct(saved);
                 variant.setSku(vReq.getSku());
                 variant.setPrice(vReq.getPrice() != null ? vReq.getPrice() : request.getPrice());
-                variant.setStockQuantity(vReq.getStockQuantity() != null ? vReq.getStockQuantity() : request.getStockQuantity());
-                
+                variant.setStockQuantity(
+                        vReq.getStockQuantity() != null ? vReq.getStockQuantity() : request.getStockQuantity());
+
                 String imageUrl = vReq.getImageUrl();
                 if (imageUrl != null && imageUrl.startsWith("data:image")) {
                     try {
                         String[] parts = imageUrl.split(",");
                         String base64Data = parts[1];
-                        
+
                         String contentType = "image/jpeg"; // default
                         try {
                             String metaPart = parts[0].split(";")[0]; // "data:image/png"
                             if (metaPart.contains(":")) {
                                 contentType = metaPart.split(":")[1];
                             }
-                        } catch (Exception ignored) {}
+                        } catch (Exception ignored) {
+                        }
 
                         byte[] decodedBytes = java.util.Base64.getMimeDecoder().decode(base64Data);
 
@@ -158,7 +172,7 @@ public class ProductServiceImpl implements ProductService {
                 } else {
                     variant.setImageUrl(imageUrl);
                 }
-                
+
                 List<VariantAttribute> vAttrs = new ArrayList<>();
                 if (vReq.getAttributes() != null) {
                     for (Map.Entry<Integer, String> entry : vReq.getAttributes().entrySet()) {
@@ -180,6 +194,9 @@ public class ProductServiceImpl implements ProductService {
 
         notificationService.sendToAllAdmins("Sản phẩm mới chờ duyệt",
                 "Cửa hàng " + shop.getShopName() + " vừa đăng sản phẩm mới: " + saved.getProductName());
+
+        final Product finalProductForAI = saved;
+        runAsync(() -> processProductAIEnrichment(finalProductForAI), AI_EXECUTOR);
 
         return productMapper.mapToResponse(saved);
     }
@@ -217,50 +234,44 @@ public class ProductServiceImpl implements ProductService {
         }
 
         ProductStatus initialStatus = product.getStatus();
-        boolean requiresReapproval = (initialStatus == ProductStatus.ACTIVE) && isReapprovalRequired(product, request, images);
+        boolean requiresReapproval = (initialStatus == ProductStatus.ACTIVE)
+                && isReapprovalRequired(product, request, images);
 
         Category category = categoryRepository.findById(request.getCategoryId())
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy danh mục"));
         productMapper.updateEntityFromRequest(request, product, category);
-        
+
         if (initialStatus == ProductStatus.REJECTED) {
             product.setStatus(ProductStatus.PENDING);
         } else if (initialStatus == ProductStatus.ACTIVE && requiresReapproval) {
             product.setStatus(ProductStatus.PENDING);
         }
 
-        // Extract all existing variant image IDs
         List<Integer> variantImageIds = new ArrayList<>();
         for (ProductVariant v : product.getVariants()) {
             if (v.getImageUrl() != null && v.getImageUrl().startsWith("/api/public/images/")) {
                 try {
                     String idStr = v.getImageUrl().substring("/api/public/images/".length());
                     variantImageIds.add(Integer.parseInt(idStr));
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) {
+                }
             }
         }
 
-        // Add them to existingImageIdsToKeep so they are not deleted
         List<Integer> keepIds = request.getExistingImageIdsToKeep();
         if (keepIds == null) {
             keepIds = new ArrayList<>();
         }
         keepIds.addAll(variantImageIds);
 
-        log.debug("Protecting Variant Image IDs: {}", variantImageIds);
-        log.debug("All Image IDs to keep: {}", keepIds);
-
-        // Handle existing images
         final List<Integer> finalKeepIds = keepIds;
         product.getImages().removeIf(img -> !finalKeepIds.contains(img.getImageId()));
 
-        // Set main image among existing
         if (request.getMainImageId() != null) {
             for (ProductImage img : product.getImages()) {
                 img.setIsMain(img.getImageId().equals(request.getMainImageId()));
             }
         } else {
-            // Unset all existing if a new file is main
             for (ProductImage img : product.getImages()) {
                 img.setIsMain(false);
             }
@@ -312,14 +323,15 @@ public class ProductServiceImpl implements ProductService {
 
                 variant.setSku(vReq.getSku());
                 variant.setPrice(vReq.getPrice() != null ? vReq.getPrice() : request.getPrice());
-                variant.setStockQuantity(vReq.getStockQuantity() != null ? vReq.getStockQuantity() : request.getStockQuantity());
-                
+                variant.setStockQuantity(
+                        vReq.getStockQuantity() != null ? vReq.getStockQuantity() : request.getStockQuantity());
+
                 String imageUrl = vReq.getImageUrl();
                 if (imageUrl != null && imageUrl.startsWith("data:image")) {
                     try {
                         String[] parts = imageUrl.split(",");
                         String base64Data = parts[1];
-                        
+
                         String contentType = "image/jpeg"; // default
                         try {
                             String metaPart = parts[0].split(";")[0]; // "data:image/png"
@@ -338,17 +350,15 @@ public class ProductServiceImpl implements ProductService {
                         pImage.setContentType(contentType);
                         pImage.setIsMain(false);
                         pImage = productImageRepository.save(pImage);
-                        log.info("Saved variant image with ID: {}", pImage.getImageId());
                         product.getImages().add(pImage);
                         variant.setImageUrl("/api/public/images/" + pImage.getImageId());
                     } catch (Exception e) {
-                        log.error("FAILED TO SAVE VARIANT IMAGE", e);
                         variant.setImageUrl(null);
                     }
                 } else {
                     variant.setImageUrl(imageUrl);
                 }
-                
+
                 if (variant.getVariantAttributes() != null) {
                     variant.getVariantAttributes().clear();
                 } else {
@@ -372,30 +382,46 @@ public class ProductServiceImpl implements ProductService {
         }
 
         Product saved = productRepository.save(product);
-        
-        boolean transitionedToPending = (initialStatus != ProductStatus.PENDING && saved.getStatus() == ProductStatus.PENDING);
+
+        boolean transitionedToPending = (initialStatus != ProductStatus.PENDING
+                && saved.getStatus() == ProductStatus.PENDING);
         if (transitionedToPending) {
             notificationService.sendToAllAdmins("Sản phẩm cập nhật chờ duyệt",
                     "Cửa hàng " + saved.getShop().getShopName() + " vừa cập nhật sản phẩm: " + saved.getProductName());
         }
-        
+
+        final Product finalProductForAI = saved;
+        runAsync(() -> processProductAIEnrichment(finalProductForAI), AI_EXECUTOR);
+
         return productMapper.mapToResponse(saved);
     }
 
     private boolean isReapprovalRequired(Product product, ProductRequest request, List<MultipartFile> images) {
-        if (!Objects.equals(product.getProductName(), request.getProductName())) return true;
-        if (!Objects.equals(product.getDescription(), request.getDescription())) return true;
-        if (!Objects.equals(product.getBrand(), request.getBrand())) return true;
-        if (!Objects.equals(product.getKeywords(), request.getKeywords())) return true;
-        if (!Objects.equals(product.getSpecifications(), request.getSpecifications())) return true;
+        if (!Objects.equals(product.getProductName(), request.getProductName()))
+            return true;
+        if (!Objects.equals(product.getDescription(), request.getDescription()))
+            return true;
+        if (!Objects.equals(product.getBrand(), request.getBrand()))
+            return true;
+        if (!Objects.equals(product.getKeywords(), request.getKeywords()))
+            return true;
+        if (!Objects.equals(product.getSpecifications(), request.getSpecifications()))
+            return true;
 
-        if (product.getCategory() == null || !Objects.equals(product.getCategory().getCategoryId(), request.getCategoryId())) return true;
+        if (product.getCategory() == null
+                || !Objects.equals(product.getCategory().getCategoryId(), request.getCategoryId()))
+            return true;
 
-        if (product.getPrice() == null && request.getPrice() != null) return true;
-        if (product.getPrice() != null && request.getPrice() == null) return true;
-        if (product.getPrice() != null && request.getPrice() != null && product.getPrice().compareTo(request.getPrice()) != 0) return true;
+        if (product.getPrice() == null && request.getPrice() != null)
+            return true;
+        if (product.getPrice() != null && request.getPrice() == null)
+            return true;
+        if (product.getPrice() != null && request.getPrice() != null
+                && product.getPrice().compareTo(request.getPrice()) != 0)
+            return true;
 
-        if (images != null && !images.isEmpty() && images.stream().anyMatch(f -> !f.isEmpty())) return true;
+        if (images != null && !images.isEmpty() && images.stream().anyMatch(f -> !f.isEmpty()))
+            return true;
 
         Map<Integer, String> requestAttrs = request.getAttributes() != null ? request.getAttributes() : new HashMap<>();
         Map<Integer, String> currentAttrs = new HashMap<>();
@@ -406,11 +432,13 @@ public class ProductServiceImpl implements ProductService {
                 }
             }
         }
-        if (!currentAttrs.equals(requestAttrs)) return true;
+        if (!currentAttrs.equals(requestAttrs))
+            return true;
 
-        if (product.getVariants().size() != (request.getVariants() == null ? 0 : request.getVariants().size())) return true;
-        // Simple heuristic: if there are variants, just require reapproval. Comparing nested attributes deeply is complex.
-        if (request.getVariants() != null && !request.getVariants().isEmpty()) return true;
+        if (product.getVariants().size() != (request.getVariants() == null ? 0 : request.getVariants().size()))
+            return true;
+        if (request.getVariants() != null && !request.getVariants().isEmpty())
+            return true;
 
         return false;
     }
@@ -433,6 +461,7 @@ public class ProductServiceImpl implements ProductService {
 
         product.setStatus(ProductStatus.DELETED);
         productRepository.save(product);
+        aiSearchClientService.deleteProductVector(productId);
     }
 
     @Override
@@ -460,20 +489,21 @@ public class ProductServiceImpl implements ProductService {
 
         product.setStatus(ProductStatus.ACTIVE);
         Product saved = productRepository.save(product);
-        
+
         String email = SecurityContextHolder.getContext().getAuthentication().getName();
         User admin = userRepository.findByEmail(email).orElse(null);
         if (admin != null) {
             ProductApprovalHistory history = ProductApprovalHistory.builder()
-                .product(saved)
-                .admin(admin)
-                .status(ApprovalStatus.APPROVED)
-                .note("Được duyệt thành công")
-                .build();
+                    .product(saved)
+                    .admin(admin)
+                    .status(ApprovalStatus.APPROVED)
+                    .note("Được duyệt thành công")
+                    .build();
             productApprovalHistoryRepository.save(history);
         }
-        
-        notificationService.createNotification(product.getShop().getUser(), "Sản phẩm được phê duyệt", "Sản phẩm '" + product.getProductName() + "' của bạn đã được hệ thống phê duyệt thành công.");
+
+        notificationService.createNotification(product.getShop().getUser(), "Sản phẩm được phê duyệt",
+                "Sản phẩm '" + product.getProductName() + "' của bạn đã được hệ thống phê duyệt thành công.");
         return productMapper.mapToResponse(saved);
     }
 
@@ -488,42 +518,46 @@ public class ProductServiceImpl implements ProductService {
 
         product.setStatus(ProductStatus.REJECTED);
         Product saved = productRepository.save(product);
-        
+
+        aiSearchClientService.deleteProductVector(productId);
+
         String email = SecurityContextHolder.getContext().getAuthentication().getName();
         User admin = userRepository.findByEmail(email).orElse(null);
         if (admin != null) {
             ProductApprovalHistory history = ProductApprovalHistory.builder()
-                .product(saved)
-                .admin(admin)
-                .status(ApprovalStatus.REJECTED)
-                .note(reason != null && !reason.trim().isEmpty() ? reason.trim() : "Từ chối/Khóa sản phẩm")
-                .build();
+                    .product(saved)
+                    .admin(admin)
+                    .status(ApprovalStatus.REJECTED)
+                    .note(reason != null && !reason.trim().isEmpty() ? reason.trim() : "Từ chối/Khóa sản phẩm")
+                    .build();
             productApprovalHistoryRepository.save(history);
         }
-        
-        String notifContent = "Sản phẩm '" + product.getProductName() + "' của bạn đã bị từ chối hoặc bị khóa do vi phạm chính sách.";
+
+        String notifContent = "Sản phẩm '" + product.getProductName()
+                + "' của bạn đã bị từ chối hoặc bị khóa do vi phạm chính sách.";
         if (reason != null && !reason.trim().isEmpty()) {
             notifContent += " Lý do: " + reason.trim();
         }
-        
+
         notificationService.createNotification(product.getShop().getUser(), "Sản phẩm bị từ chối/khóa", notifContent);
         return productMapper.mapToResponse(saved);
     }
 
     @Override
-    public List<ProductResponse> getAllActiveProducts(String keyword, Short categoryId) {
+    public List<ProductResponse> getAllActiveProducts(String keyword, String prompt, Short categoryId) {
         String kw = (keyword != null && !keyword.trim().isEmpty()) ? keyword.trim() : null;
-        List<Product> products;
-        
+        String pr = (prompt != null && !prompt.trim().isEmpty()) ? prompt.trim() : null;
+        List<Product> products = new ArrayList<>();
+
+        List<Short> categoryIds = null;
         if (categoryId != null) {
-            List<Short> categoryIds = new ArrayList<>();
+            categoryIds = new ArrayList<>();
             categoryIds.add(categoryId);
-            
-            // Find all child categories recursively
+
             List<Category> allCategories = categoryRepository.findAll();
-            java.util.Queue<Short> queue = new java.util.LinkedList<>();
+            Queue<Short> queue = new java.util.LinkedList<>();
             queue.add(categoryId);
-            
+
             while (!queue.isEmpty()) {
                 Short currentId = queue.poll();
                 for (Category cat : allCategories) {
@@ -535,13 +569,60 @@ public class ProductServiceImpl implements ProductService {
                     }
                 }
             }
-            
-            products = productRepository.searchActiveProductsByCategoryIds(kw, categoryIds);
-        } else {
-            products = productRepository.searchAllActiveProducts(kw);
         }
-        
-        return products.stream().map(productMapper::mapToResponse).collect(java.util.stream.Collectors.toList());
+
+        if (pr != null) {
+            log.info("Câu tìm kiếm gốc của khách: {}", pr);
+
+            boolean useAIQueryExpansion = false;
+
+            String queryForVectorDB = pr;
+            if (useAIQueryExpansion) {
+                queryForVectorDB = aiEnrichmentService.rewriteUserQuery(pr);
+                log.info("Đang tìm kiếm bằng AI Vector với câu đã mở rộng: {}", queryForVectorDB);
+            } else {
+                log.info("Đang tìm kiếm bằng AI Vector với câu gốc (Direct Search): {}", queryForVectorDB);
+            }
+
+            List<Integer> aiProductIds = aiSearchClientService.searchProductIds(queryForVectorDB, 20);
+
+            if (aiProductIds != null && !aiProductIds.isEmpty()) {
+                List<Product> dbProducts = productRepository.findAllById(aiProductIds);
+                Map<Integer, Product> productMap = dbProducts.stream()
+                        .collect(Collectors.toMap(Product::getProductId, p -> p));
+
+                for (Integer id : aiProductIds) {
+                    Product p = productMap.get(id);
+                    if (p != null && p.getStatus() == ProductStatus.ACTIVE) {
+
+                        if (categoryIds == null || categoryIds.contains(p.getCategory().getCategoryId())) {
+                            products.add(p);
+                        }
+                    }
+                }
+            } else {
+                log.warn("AI search không có kết quả, fallback về tìm kiếm MySQL truyền thống bằng prompt");
+                if (categoryIds != null) {
+                    products = productRepository.searchActiveProductsByCategoryIds(pr, categoryIds);
+                } else {
+                    products = productRepository.searchAllActiveProducts(pr);
+                }
+            }
+        } else if (kw != null) {
+            if (categoryIds != null) {
+                products = productRepository.searchActiveProductsByCategoryIds(kw, categoryIds);
+            } else {
+                products = productRepository.searchAllActiveProducts(kw);
+            }
+        } else {
+            if (categoryIds != null) {
+                products = productRepository.searchActiveProductsByCategoryIds(null, categoryIds);
+            } else {
+                products = productRepository.searchAllActiveProducts(null);
+            }
+        }
+
+        return products.stream().map(productMapper::mapToResponse).collect(Collectors.toList());
     }
 
     @Override
@@ -552,5 +633,116 @@ public class ProductServiceImpl implements ProductService {
             throw new RuntimeException("Sản phẩm không khả dụng");
         }
         return productMapper.mapToResponse(product);
+    }
+
+    @Override
+    public void syncAllProductsToAI(Integer fromProductId) {
+        List<Product> products = (fromProductId != null)
+                ? productRepository.findFromProductId(fromProductId)
+                : productRepository.findAll();
+        int count = 0;
+        for (Product product : products) {
+            if (product.getStatus() != ProductStatus.DELETED && product.getStatus() != ProductStatus.REJECTED) {
+                aiSearchClientService.vectorizeProduct(product.getProductId(), generateFullTextForAI(product, false));
+                count++;
+            }
+        }
+        log.info("Đã bắt đầu tiến trình đồng bộ {} sản phẩm (bắt đầu từ ID: {}) sang AI Service", count, fromProductId);
+    }
+
+    @Override
+    @Async
+    public void syncAndEnrichAllProductsToAI(Integer fromProductId) {
+        List<Product> products = (fromProductId != null)
+                ? productRepository.findFromProductId(fromProductId)
+                : productRepository.findAll();
+        int count = 0;
+        log.info("Bắt đầu tiến trình CÀN QUÉT VÀ LÀM GIÀU TỪ KHÓA (AI Enrichment) cho {} sản phẩm (bắt đầu từ ID: {})...", products.size(), fromProductId);
+
+        for (Product product : products) {
+            if (product.getStatus() != ProductStatus.DELETED && product.getStatus() != ProductStatus.REJECTED) {
+                if (processProductAIEnrichment(product)) {
+                    count++;
+                }
+            }
+        }
+        log.info("Hoàn tất càn quét và đồng bộ AI cho {} sản phẩm!", count);
+    }
+
+    private boolean processProductAIEnrichment(Product product) {
+        try {
+            String fullContext = generateFullTextForAI(product, true);
+            String smartKeywords = aiEnrichmentService.generateRichKeywords(fullContext);
+            String finalContextForVectorDB;
+            if (smartKeywords != null && !smartKeywords.isEmpty()) {
+                finalContextForVectorDB = smartKeywords;
+            } else {
+                finalContextForVectorDB = generateFullTextForAI(product, false);
+            }
+
+            aiSearchClientService.vectorizeProduct(product.getProductId(), finalContextForVectorDB);
+            
+            return true;
+        } catch (Exception e) {
+            log.error("Lỗi khi xử lý AI Enrichment cho sản phẩm ID {}: {}", product.getProductId(), e.getMessage());
+            return false;
+        }
+    }
+
+    private String generateFullTextForAI(Product product, boolean includeDescription) {
+        StringBuilder sb = new StringBuilder();
+
+        if (product.getProductName() != null) {
+            sb.append(product.getProductName());
+        }
+        if (product.getBrand() != null && !product.getBrand().trim().isEmpty()) {
+            sb.append(" (").append(product.getBrand()).append("). ");
+        } else {
+            sb.append(". ");
+        }
+
+        if (product.getCategory() != null && product.getCategory().getCategoryName() != null) {
+            sb.append("Danh mục: ").append(product.getCategory().getCategoryName()).append(". ");
+        }
+        if (product.getKeywords() != null && !product.getKeywords().trim().isEmpty()) {
+            sb.append("Đặc tính: ").append(product.getKeywords()).append(". ");
+        }
+        sb.append("Thông số: ");
+        if (product.getAttributeValues() != null) {
+            for (ProductAttributeValue attr : product.getAttributeValues()) {
+                if (attr.getValueString() != null && !attr.getValueString().trim().isEmpty()) {
+                    if (attr.getCategoryAttribute() != null) {
+                        sb.append(attr.getCategoryAttribute().getAttrName()).append(" ");
+                    }
+                    sb.append(attr.getValueString()).append(", ");
+                }
+            }
+        }
+        if (product.getVariants() != null) {
+            for (ProductVariant variant : product.getVariants()) {
+                if (variant.getVariantAttributes() != null) {
+                    for (VariantAttribute vAttr : variant.getVariantAttributes()) {
+                        if (vAttr.getValueString() != null && !vAttr.getValueString().trim().isEmpty()) {
+                            sb.append(vAttr.getValueString()).append(", ");
+                        }
+                    }
+                }
+            }
+        }
+
+        if (product.getSpecifications() != null && !product.getSpecifications().trim().isEmpty()) {
+            sb.append(product.getSpecifications()).append(". ");
+        } else {
+            sb.append(". ");
+        }
+        if (includeDescription && product.getDescription() != null) {
+            String cleanDescription = product.getDescription().replaceAll("<[^>]*>", " ").replaceAll("\\s+", " ")
+                    .trim();
+            if (cleanDescription.length() > 300) {
+                cleanDescription = cleanDescription.substring(0, 300) + "...";
+            }
+            sb.append(cleanDescription);
+        }
+        return sb.toString().replaceAll(",\\s*\\.", ".").replaceAll("\\s+", " ").trim();
     }
 }

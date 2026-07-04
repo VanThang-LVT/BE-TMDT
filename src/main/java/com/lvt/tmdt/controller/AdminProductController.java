@@ -44,4 +44,24 @@ public class AdminProductController {
             return ResponseEntity.badRequest().body("{\"message\": \"" + e.getMessage() + "\"}");
         }
     }
+
+    @PostMapping("/sync-ai-search")
+    public ResponseEntity<?> syncAllProductsToAI(@RequestParam(required = false) Integer fromProductId) {
+        try {
+            productService.syncAllProductsToAI(fromProductId);
+            return ResponseEntity.ok().body("{\"message\": \"Quá trình đồng bộ dữ liệu AI đang chạy ngầm.\"}");
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body("{\"message\": \"" + e.getMessage() + "\"}");
+        }
+    }
+
+    @PostMapping("/sync-ai-enrichment")
+    public ResponseEntity<?> syncAndEnrichAllProductsToAI(@RequestParam(required = false) Integer fromProductId) {
+        try {
+            productService.syncAndEnrichAllProductsToAI(fromProductId);
+            return ResponseEntity.ok().body("{\"message\": \"Quá trình càn quét AI Enrichment đang chạy ngầm.\"}");
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body("{\"message\": \"" + e.getMessage() + "\"}");
+        }
+    }
 }

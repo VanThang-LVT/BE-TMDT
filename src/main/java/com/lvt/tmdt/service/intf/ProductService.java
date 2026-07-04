@@ -14,6 +14,8 @@ public interface ProductService {
     List<ProductResponse> getAllProductsForAdmin(String keyword);
     ProductResponse approveProduct(Integer productId);
     ProductResponse rejectProduct(Integer productId, String reason);
-    List<ProductResponse> getAllActiveProducts(String keyword, Short categoryId);
+    List<ProductResponse> getAllActiveProducts(String keyword, String prompt, Short categoryId);
     ProductResponse getProductById(Integer productId);
+    void syncAllProductsToAI(Integer fromProductId);
+    void syncAndEnrichAllProductsToAI(Integer fromProductId);
 }

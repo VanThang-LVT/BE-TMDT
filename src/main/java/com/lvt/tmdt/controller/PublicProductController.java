@@ -18,8 +18,9 @@ public class PublicProductController {
     @GetMapping
     public ResponseEntity<List<ProductResponse>> getActiveProducts(
             @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String prompt,
             @RequestParam(required = false) Short categoryId) {
-        List<ProductResponse> responses = productService.getAllActiveProducts(keyword, categoryId);
+        List<ProductResponse> responses = productService.getAllActiveProducts(keyword, prompt, categoryId);
         return ResponseEntity.ok(responses);
     }
 

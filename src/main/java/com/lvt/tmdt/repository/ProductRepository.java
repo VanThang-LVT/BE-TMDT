@@ -41,4 +41,7 @@ public interface ProductRepository extends JpaRepository<Product, Integer> {
             "AND (:keyword IS NULL OR LOWER(p.productName) LIKE LOWER(CONCAT('%', :keyword, '%')) " +
             "OR LOWER(p.brand) LIKE LOWER(CONCAT('%', :keyword, '%')))")
     List<Product> searchAllActiveProducts(@Param("keyword") String keyword);
+
+    @Query("SELECT p FROM Product p WHERE p.productId >= :fromProductId")
+    List<Product> findFromProductId(@Param("fromProductId") Integer fromProductId);
 }

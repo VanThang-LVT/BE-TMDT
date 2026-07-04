@@ -9,8 +9,11 @@ import javax.sql.DataSource;
 
 import org.springframework.scheduling.annotation.EnableScheduling;
 
+import org.springframework.scheduling.annotation.EnableAsync;
+
 @SpringBootApplication
 @EnableScheduling
+@EnableAsync
 public class TmdtApplication {
 
 	public static void main(String[] args) {
