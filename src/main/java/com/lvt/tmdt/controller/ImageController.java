@@ -1,6 +1,7 @@
 package com.lvt.tmdt.controller;
 
 import com.lvt.tmdt.entity.ProductImage;
+import com.lvt.tmdt.entity.Review;
 import jakarta.persistence.EntityManager;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
@@ -34,5 +35,23 @@ public class ImageController {
         headers.setContentType(MediaType.parseMediaType(contentType));
         
         return new ResponseEntity<>(image.getImageData(), headers, HttpStatus.OK);
+    }
+
+    @GetMapping("/review/{id}/{index}")
+    public ResponseEntity<byte[]> getReviewImage(@PathVariable Long id, @PathVariable Integer index) {
+        Review review = entityManager.find(Review.class, id);
+        if (review == null) {
+            return new ResponseEntity<>(HttpStatus.NOT_FOUND);
+        }
+
+        byte[] data = (index == 1) ? review.getImageData1() : review.getImageData2();
+        if (data == null) {
+            return new ResponseEntity<>(HttpStatus.NOT_FOUND);
+        }
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.IMAGE_JPEG);
+
+        return new ResponseEntity<>(data, headers, HttpStatus.OK);
     }
 }

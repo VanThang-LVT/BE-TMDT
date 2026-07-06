@@ -41,7 +41,8 @@ public class SecurityConfig {
                                 "/api/products/**",
                                 "/api/products",
                                 "/api/banners",
-                                "/api/banners/**").permitAll()
+                                "/api/banners/**",
+                                "/api/reviews/product/**").permitAll()
                 .anyRequest().authenticated()
             );
 

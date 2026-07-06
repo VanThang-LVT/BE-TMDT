@@ -16,6 +16,7 @@ import com.lvt.tmdt.entity.Product;
 import com.lvt.tmdt.entity.ProductVariant;
 import com.lvt.tmdt.enums.PaymentMethod;
 import com.lvt.tmdt.enums.ShopOrderStatus;
+import com.lvt.tmdt.repository.ReviewRepository;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
@@ -25,6 +26,9 @@ import java.util.stream.Collectors;
 
 @Component
 public class OrderMapper {
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private ReviewRepository reviewRepository;
 
     public Order mapToEntity(OrderRequest request, User user, BigDecimal totalAmount) {
         if (request == null || user == null) return null;
@@ -165,6 +169,7 @@ public class OrderMapper {
                 .quantity(item.getQuantity())
                 .price(item.getPrice())
                 .subtotal(item.getSubtotal())
+                .reviewed(reviewRepository != null && reviewRepository.existsByOrderItemOrderItemId(item.getOrderItemId()))
                 .build();
     }
 }

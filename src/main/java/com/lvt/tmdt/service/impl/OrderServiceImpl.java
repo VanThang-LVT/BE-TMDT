@@ -6,6 +6,7 @@ import com.lvt.tmdt.entity.*;
 import com.lvt.tmdt.enums.CommissionStatus;
 import com.lvt.tmdt.enums.PaymentMethod;
 import com.lvt.tmdt.enums.ShopOrderStatus;
+import com.lvt.tmdt.enums.OrderStatus;
 import com.lvt.tmdt.dto.response.ShopOrderResponse;
 import com.lvt.tmdt.mapper.OrderMapper;
 import com.lvt.tmdt.repository.CartItemRepository;
@@ -334,5 +335,52 @@ public class OrderServiceImpl implements OrderService {
         }
         
         return counts;
+    }
+
+    @Override
+    @Transactional
+    public ShopOrderResponse completeShopOrder(Integer userId, Long shopOrderId) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy người dùng"));
+
+        ShopOrder shopOrder = shopOrderRepository.findById(shopOrderId)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy kiện hàng"));
+
+        if (!shopOrder.getOrder().getUser().getUserId().equals(userId)) {
+            throw new IllegalArgumentException("Đơn hàng không thuộc về tài khoản của bạn");
+        }
+
+        if (shopOrder.getStatus() != ShopOrderStatus.SHIPPING) {
+            throw new IllegalArgumentException("Chỉ có thể xác nhận nhận hàng khi đơn hàng đang được giao");
+        }
+
+        String oldStatusStr = shopOrder.getStatus().name();
+        shopOrder.setStatus(ShopOrderStatus.COMPLETED);
+        ShopOrder saved = shopOrderRepository.save(shopOrder);
+
+        OrderStatusHistory history = OrderStatusHistory.builder()
+                .shopOrder(saved)
+                .oldStatus(oldStatusStr)
+                .newStatus(ShopOrderStatus.COMPLETED.name())
+                .updatedBy(user)
+                .build();
+        orderStatusHistoryRepository.save(history);
+
+        Order parentOrder = shopOrder.getOrder();
+        boolean allFinished = parentOrder.getShopOrders().stream()
+                .allMatch(so -> so.getStatus() == ShopOrderStatus.COMPLETED || so.getStatus() == ShopOrderStatus.CANCELLED);
+
+        if (allFinished) {
+            boolean hasCompleted = parentOrder.getShopOrders().stream()
+                    .anyMatch(so -> so.getStatus() == ShopOrderStatus.COMPLETED);
+            if (hasCompleted) {
+                parentOrder.setOrderStatus(OrderStatus.COMPLETED);
+            } else {
+                parentOrder.setOrderStatus(OrderStatus.CANCELLED);
+            }
+            orderRepository.save(parentOrder);
+        }
+
+        return orderMapper.mapShopOrderToResponse(saved);
     }
 }

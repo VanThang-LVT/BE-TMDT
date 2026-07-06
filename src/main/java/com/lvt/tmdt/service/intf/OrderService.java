@@ -16,5 +16,6 @@ public interface OrderService {
     List<OrderResponse> getMyOrders(Integer userId);
     Page<ShopOrderResponse> getSellerOrders(Integer userId, String keyword, List<ShopOrderStatus> statuses, LocalDateTime startDate, LocalDateTime endDate, Pageable pageable);
     ShopOrderResponse updateShopOrderStatus(Integer userId, Long shopOrderId, ShopOrderStatus status, String cancelReason);
+    ShopOrderResponse completeShopOrder(Integer userId, Long shopOrderId);
     Map<String, Long> getOrderCountsByStatus(Integer userId);
 }

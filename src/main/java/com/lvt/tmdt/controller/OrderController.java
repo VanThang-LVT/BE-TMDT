@@ -3,6 +3,7 @@ package com.lvt.tmdt.controller;
 import com.lvt.tmdt.dto.ApiResponse;
 import com.lvt.tmdt.dto.request.OrderRequest;
 import com.lvt.tmdt.dto.response.OrderResponse;
+import com.lvt.tmdt.dto.response.ShopOrderResponse;
 import com.lvt.tmdt.sercurity.CustomUserDetails;
 import com.lvt.tmdt.service.intf.OrderService;
 import jakarta.validation.Valid;
@@ -14,6 +15,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.PathVariable;
 import java.util.List;
 
 @RestController
@@ -36,6 +38,14 @@ public class OrderController {
             @AuthenticationPrincipal CustomUserDetails userDetails) {
         List<OrderResponse> response = orderService.getMyOrders(userDetails.getUserId());
         return ResponseEntity.ok(ApiResponse.success("Lấy danh sách đơn hàng thành công", response));
+    }
+
+    @PostMapping("/shop-orders/{shopOrderId}/complete")
+    public ResponseEntity<ApiResponse<ShopOrderResponse>> completeShopOrder(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @PathVariable Long shopOrderId) {
+        ShopOrderResponse response = orderService.completeShopOrder(userDetails.getUserId(), shopOrderId);
+        return ResponseEntity.ok(ApiResponse.success("Xác nhận đã nhận hàng thành công", response));
     }
 
 }
