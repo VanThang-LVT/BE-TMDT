@@ -8,6 +8,7 @@ import com.lvt.tmdt.entity.Order;
 import com.lvt.tmdt.entity.OrderItem;
 import com.lvt.tmdt.entity.ShopOrder;
 import com.lvt.tmdt.entity.VariantAttribute;
+import com.lvt.tmdt.entity.Voucher;
 import com.lvt.tmdt.dto.request.OrderRequest;
 import com.lvt.tmdt.entity.User;
 import com.lvt.tmdt.enums.OrderStatus;
@@ -17,6 +18,7 @@ import com.lvt.tmdt.entity.ProductVariant;
 import com.lvt.tmdt.enums.PaymentMethod;
 import com.lvt.tmdt.enums.ShopOrderStatus;
 import com.lvt.tmdt.repository.ReviewRepository;
+import com.lvt.tmdt.repository.VoucherRepository;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
@@ -30,7 +32,11 @@ public class OrderMapper {
     @org.springframework.beans.factory.annotation.Autowired
     private ReviewRepository reviewRepository;
 
-    public Order mapToEntity(OrderRequest request, User user, BigDecimal totalAmount) {
+    @org.springframework.beans.factory.annotation.Autowired
+    private VoucherRepository voucherRepository;
+
+    public Order mapToEntity(OrderRequest request, User user, BigDecimal originalAmount,
+                             BigDecimal totalAmount, BigDecimal discountAmount, Integer voucherId) {
         if (request == null || user == null) return null;
 
         return Order.builder()
@@ -40,8 +46,9 @@ public class OrderMapper {
                 .shippingAddress(request.getShippingAddress())
                 .paymentMethod(request.getPaymentMethod())
                 .orderStatus(OrderStatus.PENDING)
-                .voucherId(request.getVoucherId())
+                .voucherId(voucherId)
                 .totalAmount(totalAmount != null ? totalAmount : BigDecimal.ZERO)
+                .discountAmount(discountAmount != null ? discountAmount : BigDecimal.ZERO)
                 .shopOrders(new ArrayList<>())
                 .build();
     }
@@ -80,14 +87,28 @@ public class OrderMapper {
             }
         }
 
+        // Lấy voucherCode nếu có
+        String voucherCode = null;
+        if (order.getVoucherId() != null) {
+            voucherCode = voucherRepository.findById(order.getVoucherId())
+                    .map(Voucher::getVoucherCode).orElse(null);
+        }
+
+        BigDecimal discountAmount = order.getDiscountAmount() != null ? order.getDiscountAmount() : BigDecimal.ZERO;
+        BigDecimal totalAmount = order.getTotalAmount() != null ? order.getTotalAmount() : BigDecimal.ZERO;
+        BigDecimal originalAmount = totalAmount.add(discountAmount);
+
         return OrderResponse.builder()
                 .orderId(order.getOrderId())
                 .userId(order.getUser().getUserId())
                 .voucherId(order.getVoucherId())
+                .voucherCode(voucherCode)
                 .receiverName(order.getReceiverName())
                 .receiverPhone(order.getReceiverPhone())
                 .shippingAddress(order.getShippingAddress())
-                .totalAmount(order.getTotalAmount())
+                .originalAmount(originalAmount)
+                .discountAmount(discountAmount)
+                .totalAmount(totalAmount)
                 .paymentMethod(order.getPaymentMethod())
                 .orderStatus(order.getOrderStatus())
                 .createdAt(order.getCreatedAt())

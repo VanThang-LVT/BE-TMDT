@@ -19,10 +19,13 @@ public class OrderResponse {
     private Long orderId;
     private Integer userId;
     private Integer voucherId;
+    private String voucherCode;
     private String receiverName;
     private String receiverPhone;
     private String shippingAddress;
-    private BigDecimal totalAmount;
+    private BigDecimal originalAmount;   // Trước giảm giá
+    private BigDecimal discountAmount;   // Số tiền được giảm
+    private BigDecimal totalAmount;      // Sau giảm giá
     private PaymentMethod paymentMethod;
     private OrderStatus orderStatus;
     private LocalDateTime createdAt;

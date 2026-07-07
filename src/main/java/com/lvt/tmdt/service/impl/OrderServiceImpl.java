@@ -21,8 +21,11 @@ import com.lvt.tmdt.repository.ShopOrderRepository;
 import com.lvt.tmdt.repository.ShopRepository;
 import com.lvt.tmdt.repository.UserRepository;
 import com.lvt.tmdt.repository.PaymentRepository;
+import com.lvt.tmdt.repository.VoucherRepository;
+import com.lvt.tmdt.repository.VoucherUsageRepository;
 import com.lvt.tmdt.service.intf.OrderService;
 import com.lvt.tmdt.service.intf.EmailService;
+import com.lvt.tmdt.service.intf.VoucherService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -80,6 +83,15 @@ public class OrderServiceImpl implements OrderService {
 
     @Autowired
     private PaymentRepository paymentRepository;
+
+    @Autowired
+    private VoucherService voucherService;
+
+    @Autowired
+    private VoucherRepository voucherRepository;
+
+    @Autowired
+    private VoucherUsageRepository voucherUsageRepository;
 
     @Override
     @Transactional
@@ -145,7 +157,31 @@ public class OrderServiceImpl implements OrderService {
         }
 
 
-        Order order = orderMapper.mapToEntity(request, user, totalAmount);
+        BigDecimal originalAmount = totalAmount;
+
+        // === APPLY VOUCHER ===
+        Voucher appliedVoucher = null;
+        if (request.getVoucherId() != null) {
+            appliedVoucher = voucherRepository.findById(request.getVoucherId())
+                .filter(v -> v.getStatus() == com.lvt.tmdt.enums.VoucherStatus.ACTIVE && 
+                             v.getStartDate().isBefore(java.time.LocalDateTime.now()) && 
+                             v.getEndDate().isAfter(java.time.LocalDateTime.now()) && 
+                             v.getUsedQuantity() < v.getQuantity() && 
+                             (v.getMinOrderAmount() == null || originalAmount.compareTo(v.getMinOrderAmount()) >= 0))
+                .orElseThrow(() -> new IllegalArgumentException("Voucher không hợp lệ hoặc đã hết hạn"));
+        } else {
+            // Auto apply if no specific voucher is selected
+            appliedVoucher = voucherService.findBestVoucher(originalAmount).orElse(null);
+        }
+
+        BigDecimal discountAmount = BigDecimal.ZERO;
+        if (appliedVoucher != null) {
+            discountAmount = voucherService.calculateDiscount(appliedVoucher, originalAmount);
+            totalAmount = originalAmount.subtract(discountAmount).max(BigDecimal.ZERO);
+        }
+
+        Order order = orderMapper.mapToEntity(request, user, originalAmount, totalAmount, discountAmount,
+                appliedVoucher != null ? appliedVoucher.getVoucherId() : null);
         for (Shop shop : itemsByShop.keySet()) {
             List<CartItem> shopCartItems = itemsByShop.get(shop);
 
@@ -195,6 +231,19 @@ public class OrderServiceImpl implements OrderService {
             order.getShopOrders().add(shopOrder);
         }
         Order savedOrder = orderRepository.save(order);
+
+        // Ghi nhận sử dụng voucher và tăng usedQuantity
+        if (appliedVoucher != null) {
+            appliedVoucher.setUsedQuantity(appliedVoucher.getUsedQuantity() + 1);
+            voucherRepository.save(appliedVoucher);
+
+            VoucherUsage usage = VoucherUsage.builder()
+                    .voucher(appliedVoucher)
+                    .user(user)
+                    .order(savedOrder)
+                    .build();
+            voucherUsageRepository.save(usage);
+        }
 
         Payment payment = Payment.builder()
                 .order(savedOrder)
