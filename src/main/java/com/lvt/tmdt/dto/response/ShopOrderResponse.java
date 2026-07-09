@@ -29,4 +29,7 @@ public class ShopOrderResponse {
     private String receiverPhone;
     private String shippingAddress;
     private String cancelReason;
+    private String paymentMethod;
+    private BigDecimal voucherDiscount;
+    private String warningMessage;
 }

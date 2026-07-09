@@ -1,5 +1,6 @@
 package com.lvt.tmdt.service.impl;
 
+import com.lvt.tmdt.config.VNPayConfig;
 import com.lvt.tmdt.dto.request.OrderRequest;
 import com.lvt.tmdt.dto.response.OrderResponse;
 import com.lvt.tmdt.entity.*;
@@ -32,17 +33,24 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Collectors;
+import com.lvt.tmdt.service.impl.VNPayService;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import java.time.LocalDateTime;
+import java.util.stream.Collectors;
+import lombok.extern.slf4j.Slf4j;
 
 @Service
+@Slf4j
 public class OrderServiceImpl implements OrderService {
 
     @Autowired
@@ -62,6 +70,9 @@ public class OrderServiceImpl implements OrderService {
 
     @Autowired
     private OrderMapper orderMapper;
+    
+    @Autowired
+    private VNPayService vnPayService;
 
     @Autowired
     private CommissionConfigRepository commissionConfigRepository;
@@ -354,6 +365,12 @@ public class OrderServiceImpl implements OrderService {
         }
         ShopOrder saved = shopOrderRepository.save(shopOrder);
         
+        boolean refundSuccess = true;
+        if (status == ShopOrderStatus.CANCELLED) {
+            refundSuccess = processRefundIfVnpay(saved);
+            restoreStock(saved);
+        }
+        
         OrderStatusHistory history = OrderStatusHistory.builder()
                 .shopOrder(saved)
                 .oldStatus(oldStatusStr)
@@ -362,7 +379,11 @@ public class OrderServiceImpl implements OrderService {
                 .build();
         orderStatusHistoryRepository.save(history);
         
-        return orderMapper.mapShopOrderToResponse(saved);
+        ShopOrderResponse response = orderMapper.mapShopOrderToResponse(saved);
+        if (!refundSuccess) {
+            response.setWarningMessage("Đã huỷ đơn thành công. TUY NHIÊN, hệ thống gặp lỗi khi gửi yêu cầu hoàn tiền VNPAY tự động! Vui lòng báo lại cho Quản trị viên (Admin) sàn để trực tiếp đối soát và xử lý hoàn tiền cho khách hàng.");
+        }
+        return response;
     }
 
     @Override
@@ -676,6 +697,114 @@ public class OrderServiceImpl implements OrderService {
         if (obj instanceof Number)
             return new BigDecimal(obj.toString());
         return BigDecimal.ZERO;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<ShopOrderResponse> getAllAdminOrders(String keyword, ShopOrderStatus status, Pageable pageable) {
+        Page<ShopOrder> pageData = shopOrderRepository.findAdminOrdersFiltered(keyword, status, pageable);
+        return pageData.map(orderMapper::mapShopOrderToResponse);
+    }
+
+    @Override
+    @Transactional
+    public ShopOrderResponse adminCancelShopOrder(Long shopOrderId, String cancelReason) {
+        ShopOrder shopOrder = shopOrderRepository.findById(shopOrderId)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đơn hàng"));
+
+        if (shopOrder.getStatus() == ShopOrderStatus.COMPLETED || shopOrder.getStatus() == ShopOrderStatus.CANCELLED) {
+            throw new IllegalArgumentException("Không thể huỷ đơn hàng ở trạng thái này");
+        }
+
+        String oldStatus = shopOrder.getStatus().name();
+        shopOrder.setStatus(ShopOrderStatus.CANCELLED);
+        shopOrder.setCancelReason(cancelReason);
+        ShopOrder saved = shopOrderRepository.save(shopOrder);
+
+        boolean refundSuccess = processRefundIfVnpay(saved);
+        restoreStock(saved);
+
+        OrderStatusHistory history = OrderStatusHistory.builder()
+                .shopOrder(saved)
+                .oldStatus(oldStatus)
+                .newStatus(ShopOrderStatus.CANCELLED.name())
+                .build();
+        orderStatusHistoryRepository.save(history);
+
+        Order parentOrder = shopOrder.getOrder();
+        boolean allFinished = parentOrder.getShopOrders().stream()
+                .allMatch(so -> so.getStatus() == ShopOrderStatus.COMPLETED || so.getStatus() == ShopOrderStatus.CANCELLED);
+
+        if (allFinished) {
+            boolean hasCompleted = parentOrder.getShopOrders().stream()
+                    .anyMatch(so -> so.getStatus() == ShopOrderStatus.COMPLETED);
+            if (hasCompleted) {
+                parentOrder.setOrderStatus(OrderStatus.COMPLETED);
+            } else {
+                parentOrder.setOrderStatus(OrderStatus.CANCELLED);
+            }
+            orderRepository.save(parentOrder);
+        }
+
+        ShopOrderResponse response = orderMapper.mapShopOrderToResponse(saved);
+        if (!refundSuccess) {
+            response.setWarningMessage("Đã huỷ đơn thành công. LƯU Ý: Hoàn tiền VNPAY tự động thất bại! Admin vui lòng đối soát với VNPAY và chuyển khoản thủ công cho khách hàng.");
+        }
+        return response;
+    }
+
+    private boolean processRefundIfVnpay(ShopOrder shopOrder) {
+        Order parentOrder = shopOrder.getOrder();
+        if (parentOrder.getPaymentMethod() == PaymentMethod.VNPAY) {
+            java.util.Optional<Payment> paymentOpt = paymentRepository.findByOrder(parentOrder);
+            if (paymentOpt.isPresent()) {
+                Payment payment = paymentOpt.get();
+                if ("PAID".equals(payment.getPaymentStatus())) {
+                    ServletRequestAttributes attrs = (ServletRequestAttributes) RequestContextHolder
+                            .getRequestAttributes();
+                    String ipAddress = "127.0.0.1";
+                    if (attrs != null) {
+                        HttpServletRequest request = attrs.getRequest();
+                        ipAddress = VNPayConfig.getIpAddress(request);
+                    }
+                    String requestedBy = "ADMIN/SELLER";
+
+                    BigDecimal originalTotal = parentOrder.getTotalAmount().add(parentOrder.getDiscountAmount() != null ? parentOrder.getDiscountAmount() : BigDecimal.ZERO);
+                    BigDecimal discountProportion = BigDecimal.ZERO;
+                    if (originalTotal.compareTo(BigDecimal.ZERO) > 0 && parentOrder.getDiscountAmount() != null) {
+                        discountProportion = shopOrder.getSubtotalAmount()
+                                .divide(originalTotal, 4, RoundingMode.HALF_UP)
+                                .multiply(parentOrder.getDiscountAmount());
+                    }
+                    BigDecimal actualRefundAmount = shopOrder.getSubtotalAmount().subtract(discountProportion).setScale(0, java.math.RoundingMode.HALF_UP).max(BigDecimal.ZERO);
+
+                    boolean refundSuccess = vnPayService.refundPayment(payment, actualRefundAmount, ipAddress, requestedBy);
+                    if (!refundSuccess) {
+                        log.warn("Hoàn tiền VNPAY có thể đã thất bại hoặc yêu cầu xử lý thủ công cho đơn hàng {}", parentOrder.getOrderId());
+                        return false;
+                    }
+                    return true;
+                }
+            }
+        }
+        return true;
+    }
+
+    private void restoreStock(ShopOrder shopOrder) {
+        for (OrderItem item : shopOrder.getOrderItems()) {
+            Product product = item.getProduct();
+            ProductVariant variant = item.getVariant();
+            int quantity = item.getQuantity();
+            if (variant != null) {
+                int oldStock = variant.getStockQuantity();
+                variant.setStockQuantity(oldStock + quantity);
+                productVariantRepository.save(variant);
+            } else {
+                int oldStock = product.getStockQuantity();
+                product.setStockQuantity(oldStock + quantity);
+                productRepository.save(product);
+            }
+        }
     }
 }
 

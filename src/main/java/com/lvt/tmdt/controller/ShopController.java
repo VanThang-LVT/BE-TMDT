@@ -162,9 +162,13 @@ public class ShopController {
             @RequestParam ShopOrderStatus status,
             @RequestParam(required = false) String cancelReason) {
         ShopOrderResponse response = orderService.updateShopOrderStatus(userDetails.getUserId(), shopOrderId, status, cancelReason);
+        String msg = "Cập nhật trạng thái đơn hàng thành công";
+        if (response.getWarningMessage() != null) {
+            msg = response.getWarningMessage();
+        }
         return ResponseEntity.ok(ApiResponse.<ShopOrderResponse>builder()
                 .success(true)
-                .message("Cập nhật trạng thái đơn hàng thành công")
+                .message(msg)
                 .data(response)
                 .build());
     }

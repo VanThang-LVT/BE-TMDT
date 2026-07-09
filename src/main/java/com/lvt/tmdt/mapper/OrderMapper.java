@@ -157,6 +157,8 @@ public class OrderMapper {
                 .receiverPhone(shopOrder.getOrder() != null ? shopOrder.getOrder().getReceiverPhone() : null)
                 .shippingAddress(shopOrder.getOrder() != null ? shopOrder.getOrder().getShippingAddress() : null)
                 .cancelReason(shopOrder.getCancelReason())
+                .paymentMethod(shopOrder.getOrder() != null && shopOrder.getOrder().getPaymentMethod() != null ? shopOrder.getOrder().getPaymentMethod().name() : null)
+                .voucherDiscount(shopOrder.getOrder() != null && shopOrder.getOrder().getDiscountAmount() != null ? shopOrder.getOrder().getDiscountAmount() : BigDecimal.ZERO)
                 .build();
     }
 

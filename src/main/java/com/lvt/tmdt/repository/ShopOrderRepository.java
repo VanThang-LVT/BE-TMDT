@@ -28,6 +28,15 @@ public interface ShopOrderRepository extends JpaRepository<ShopOrder, Long> {
             @Param("statuses") List<ShopOrderStatus> statuses,
             @Param("startDate") LocalDateTime startDate,
             @Param("endDate") LocalDateTime endDate,
+
+            Pageable pageable);
+
+    @Query("SELECT so FROM ShopOrder so WHERE so.status != 'UNPAID' " +
+            "AND (:status IS NULL OR so.status = :status) " +
+            "AND (:keyword IS NULL OR :keyword = '' OR LOWER(so.order.receiverName) LIKE LOWER(CONCAT('%', :keyword, '%')) OR so.order.receiverPhone LIKE CONCAT('%', :keyword, '%') OR CAST(so.shopOrderId AS string) LIKE CONCAT('%', :keyword, '%')) ")
+    Page<ShopOrder> findAdminOrdersFiltered(
+            @Param("keyword") String keyword,
+            @Param("status") ShopOrderStatus status,
             Pageable pageable);
 
     @Query("SELECT so.status, COUNT(so) FROM ShopOrder so WHERE so.shop.shopId = :shopId AND so.status != 'UNPAID' GROUP BY so.status")

@@ -23,4 +23,6 @@ public interface OrderService {
     Map<String, Long> getOrderCountsByStatus(Integer userId);
     AdminReconciliationResponse getAdminReconciliation(String period);
     SellerReconciliationResponse getSellerReconciliation(Integer userId, String period);
+    Page<ShopOrderResponse> getAllAdminOrders(String keyword, ShopOrderStatus status, Pageable pageable);
+    ShopOrderResponse adminCancelShopOrder(Long shopOrderId, String cancelReason);
 }
