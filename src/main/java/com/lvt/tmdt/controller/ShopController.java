@@ -80,9 +80,13 @@ public class ShopController {
     @GetMapping("/admin/list")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<List<ShopResponse>>> getAllShops(
-            @RequestParam(required = false) ShopStatus status) {
+            @RequestParam(required = false) String status) {
         try {
-            List<ShopResponse> response = shopService.getAllShops(status);
+            ShopStatus shopStatus = null;
+            if (status != null && !status.trim().isEmpty() && !status.equals("undefined") && !status.equals("null")) {
+                shopStatus = ShopStatus.valueOf(status);
+            }
+            List<ShopResponse> response = shopService.getAllShops(shopStatus);
             return ResponseEntity.ok(ApiResponse.<List<ShopResponse>>builder()
                     .success(true)
                     .message("Lấy danh sách thành công")
@@ -107,6 +111,58 @@ public class ShopController {
             return ResponseEntity.ok(ApiResponse.<ShopResponse>builder()
                     .success(true)
                     .message(action + " gian hàng thành công")
+                    .data(response)
+                    .build());
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(ApiResponse.<ShopResponse>builder()
+                    .success(false)
+                    .message(e.getMessage())
+                    .build());
+        }
+    }
+
+    @GetMapping("/admin/page")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<Page<ShopResponse>>> searchShops(
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String status,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size) {
+        try {
+            ShopStatus shopStatus = null;
+            if (status != null && !status.trim().isEmpty() && !status.equals("undefined") && !status.equals("null")) {
+                shopStatus = ShopStatus.valueOf(status);
+            }
+            Page<ShopResponse> response = shopService.searchShops(keyword, shopStatus, page, size);
+            return ResponseEntity.ok(ApiResponse.<Page<ShopResponse>>builder()
+                    .success(true)
+                    .message("Lấy danh sách thành công")
+                    .data(response)
+                    .build());
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(ApiResponse.<Page<ShopResponse>>builder()
+                    .success(false)
+                    .message(e.getMessage())
+                    .build());
+        }
+    }
+
+    @PutMapping("/admin/{shopId}/status")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<ShopResponse>> updateShopStatus(
+            @PathVariable Integer shopId,
+            @RequestParam String status) {
+        try {
+            ShopStatus shopStatus;
+            try {
+                shopStatus = ShopStatus.valueOf(status);
+            } catch (IllegalArgumentException e) {
+                throw new RuntimeException("Trạng thái không hợp lệ: " + status);
+            }
+            ShopResponse response = shopService.updateShopStatus(shopId, shopStatus);
+            return ResponseEntity.ok(ApiResponse.<ShopResponse>builder()
+                    .success(true)
+                    .message("Cập nhật trạng thái thành công")
                     .data(response)
                     .build());
         } catch (Exception e) {

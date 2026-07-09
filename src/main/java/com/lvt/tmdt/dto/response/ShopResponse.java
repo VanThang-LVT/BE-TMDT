@@ -25,4 +25,6 @@ public class ShopResponse {
     private Integer userId;
     private String fullName;
     private String email;
+    private Integer totalProducts;
+    private Double averageRating;
 }

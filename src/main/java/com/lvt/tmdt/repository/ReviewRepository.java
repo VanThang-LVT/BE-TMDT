@@ -8,6 +8,8 @@ import org.springframework.stereotype.Repository;
 
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 @Repository
 public interface ReviewRepository extends JpaRepository<Review, Long> {
@@ -16,4 +18,7 @@ public interface ReviewRepository extends JpaRepository<Review, Long> {
     Page<Review> findByProductProductIdOrderByCreatedAtDesc(Integer productId, Pageable pageable);
     Page<Review> findByProduct_Shop_ShopIdOrderByCreatedAtDesc(Integer shopId, Pageable pageable);
     List<Review> findByProductProductId(Integer productId);
+
+    @Query("SELECT AVG(r.rating) FROM Review r WHERE r.product.shop.shopId = :shopId")
+    Double getAverageRatingByShopId(@Param("shopId") Integer shopId);
 }

@@ -10,12 +10,18 @@ import com.lvt.tmdt.enums.ShopStatus;
 import com.lvt.tmdt.repository.RoleRepository;
 import com.lvt.tmdt.repository.ShopRepository;
 import com.lvt.tmdt.repository.UserRepository;
+import com.lvt.tmdt.repository.ProductRepository;
+import com.lvt.tmdt.repository.ReviewRepository;
 import com.lvt.tmdt.service.intf.ShopService;
 import com.lvt.tmdt.service.intf.NotificationService;
 import com.lvt.tmdt.mapper.ShopMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 
 import java.util.List;
 import java.util.stream.Collectors;
@@ -37,6 +43,12 @@ public class ShopServiceImpl implements ShopService {
 
     @Autowired
     private ShopMapper shopMapper;
+
+    @Autowired
+    private ProductRepository productRepository;
+
+    @Autowired
+    private ReviewRepository reviewRepository;
 
     @Override
     @Transactional
@@ -136,5 +148,47 @@ public class ShopServiceImpl implements ShopService {
 
         Shop saved = shopRepository.save(shop);
         return shopMapper.mapToResponse(saved);
+    }
+
+    @Override
+    public Page<ShopResponse> searchShops(String keyword, ShopStatus status, int page, int size) {
+        Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
+        
+        Page<Shop> shops = shopRepository.findShopsByKeywordAndStatus(
+                (keyword == null || keyword.trim().isEmpty()) ? null : keyword.trim(), 
+                status, 
+                pageable);
+
+        return shops.map(shop -> {
+            ShopResponse response = shopMapper.mapToResponse(shop);
+            Integer totalProducts = productRepository.countByShop_ShopId(shop.getShopId());
+            Double avgRating = reviewRepository.getAverageRatingByShopId(shop.getShopId());
+            
+            response.setTotalProducts(totalProducts != null ? totalProducts : 0);
+            response.setAverageRating(avgRating != null ? Math.round(avgRating * 10.0) / 10.0 : 0.0);
+            return response;
+        });
+    }
+
+    @Override
+    @Transactional
+    public ShopResponse updateShopStatus(Integer shopId, ShopStatus newStatus) {
+        Shop shop = shopRepository.findById(shopId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy gian hàng"));
+
+        shop.setStatus(newStatus);
+        
+        if (newStatus == ShopStatus.ACTIVE) {
+            Role sellerRole = roleRepository.findByRoleName("SELLER")
+                    .orElseThrow(() -> new RuntimeException("Lỗi: Không tìm thấy vai trò SELLER."));
+            User owner = shop.getUser();
+            if (!owner.getRoles().contains(sellerRole)) {
+                owner.getRoles().add(sellerRole);
+                userRepository.save(owner);
+            }
+        }
+
+        shop = shopRepository.save(shop);
+        return shopMapper.mapToResponse(shop);
     }
 }

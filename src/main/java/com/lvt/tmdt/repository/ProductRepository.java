@@ -14,6 +14,7 @@ import org.springframework.data.repository.query.Param;
 @Repository
 public interface ProductRepository extends JpaRepository<Product, Integer> {
     List<Product> findByShop_ShopId(Integer shopId);
+    Integer countByShop_ShopId(Integer shopId);
     
     @Query("SELECT p " +
             "FROM Product p " +
