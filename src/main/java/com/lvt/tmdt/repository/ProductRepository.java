@@ -23,13 +23,6 @@ public interface ProductRepository extends JpaRepository<Product, Integer> {
             "OR LOWER(p.brand) LIKE LOWER(CONCAT('%', :keyword, '%')))")
     List<Product> searchBySeller(@Param("shopId") Integer shopId, @Param("keyword") String keyword);
 
-    @Query("SELECT p " +
-            "FROM Product p " +
-            "WHERE :keyword IS NULL " +
-            "OR LOWER(p.productName) " +
-            "LIKE LOWER(CONCAT('%', :keyword, '%')) " +
-            "OR LOWER(p.shop.shopName) LIKE LOWER(CONCAT('%', :keyword, '%'))")
-    List<Product> searchForAdmin(@Param("keyword") String keyword);
 
     @Query("SELECT p " +
             "FROM Product p " +
@@ -60,4 +53,13 @@ public interface ProductRepository extends JpaRepository<Product, Integer> {
 
     @Query("SELECT p FROM Product p WHERE p.productId >= :fromProductId")
     List<Product> findFromProductId(@Param("fromProductId") Integer fromProductId);
+
+    @Query("SELECT p FROM Product p " +
+           "LEFT JOIN OrderItem oi ON oi.product = p " +
+           "LEFT JOIN oi.shopOrder so " +
+           "LEFT JOIN so.order o " +
+           "WHERE p.status = :status " +
+           "GROUP BY p " +
+           "ORDER BY COALESCE(SUM(CASE WHEN o.orderStatus <> 'CANCELLED' THEN oi.quantity ELSE 0 END), 0) DESC")
+    Page<Product> findTopSellingProducts(@Param("status") ProductStatus status, Pageable pageable);
 }

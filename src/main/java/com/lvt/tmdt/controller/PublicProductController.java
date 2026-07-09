@@ -6,6 +6,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.access.prepost.PreAuthorize;
+import com.lvt.tmdt.sercurity.CustomUserDetails;
+import com.lvt.tmdt.dto.ApiResponse;
 import java.util.List;
 
 @RestController
@@ -31,6 +35,63 @@ public class PublicProductController {
             return ResponseEntity.ok(response);
         } catch (Exception e) {
             return ResponseEntity.badRequest().body("{\"message\": \"" + e.getMessage() + "\"}");
+        }
+    }
+
+    @PostMapping("/{productId}/view")
+    public ResponseEntity<ApiResponse<Void>> trackProductView(
+            @PathVariable Integer productId,
+            @AuthenticationPrincipal CustomUserDetails userDetails) {
+        try {
+            if (userDetails != null) {
+                productService.trackProductView(productId, userDetails.getUserId());
+            }
+            return ResponseEntity.ok(ApiResponse.<Void>builder()
+                    .success(true)
+                    .message("Đã ghi nhận lượt xem")
+                    .build());
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(ApiResponse.<Void>builder()
+                    .success(false)
+                    .message(e.getMessage())
+                    .build());
+        }
+    }
+
+    @GetMapping("/recently-viewed")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<List<ProductResponse>>> getRecentlyViewedProducts(
+            @AuthenticationPrincipal CustomUserDetails userDetails) {
+        try {
+            List<ProductResponse> products = productService.getRecentlyViewedProducts(userDetails.getUserId());
+            return ResponseEntity.ok(ApiResponse.<List<ProductResponse>>builder()
+                    .success(true)
+                    .message("Lấy danh sách sản phẩm vừa xem thành công")
+                    .data(products)
+                    .build());
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(ApiResponse.<List<ProductResponse>>builder()
+                    .success(false)
+                    .message(e.getMessage())
+                    .build());
+        }
+    }
+
+    @GetMapping("/top-selling")
+    public ResponseEntity<ApiResponse<List<ProductResponse>>> getTopSellingProducts(
+            @RequestParam(defaultValue = "10") int limit) {
+        try {
+            List<ProductResponse> products = productService.getTopSellingProducts(limit);
+            return ResponseEntity.ok(ApiResponse.<List<ProductResponse>>builder()
+                    .success(true)
+                    .message("Lấy danh sách sản phẩm bán chạy thành công")
+                    .data(products)
+                    .build());
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(ApiResponse.<List<ProductResponse>>builder()
+                    .success(false)
+                    .message(e.getMessage())
+                    .build());
         }
     }
 }

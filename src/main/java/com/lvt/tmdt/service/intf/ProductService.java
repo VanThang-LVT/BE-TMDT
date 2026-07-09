@@ -19,4 +19,7 @@ public interface ProductService {
     ProductResponse getProductById(Integer productId);
     void syncAllProductsToAI(Integer fromProductId);
     void syncAndEnrichAllProductsToAI(Integer fromProductId);
+    void trackProductView(Integer productId, Integer userId);
+    List<ProductResponse> getRecentlyViewedProducts(Integer userId);
+    List<ProductResponse> getTopSellingProducts(int limit);
 }

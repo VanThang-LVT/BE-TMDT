@@ -27,6 +27,8 @@ import com.lvt.tmdt.repository.UserRepository;
 import com.lvt.tmdt.repository.ProductAttributeValueRepository;
 import com.lvt.tmdt.repository.CategoryAttributeRepository;
 import com.lvt.tmdt.repository.ProductImageRepository;
+import com.lvt.tmdt.repository.UserProductViewRepository;
+import com.lvt.tmdt.entity.UserProductView;
 import com.lvt.tmdt.service.intf.ProductService;
 import com.lvt.tmdt.service.intf.NotificationService;
 import com.lvt.tmdt.service.intf.AISearchClientService;
@@ -82,6 +84,9 @@ public class ProductServiceImpl implements ProductService {
 
     @Autowired
     private ProductMapper productMapper;
+
+    @Autowired
+    private UserProductViewRepository userProductViewRepository;
 
     @Autowired
     private NotificationService notificationService;
@@ -754,5 +759,51 @@ public class ProductServiceImpl implements ProductService {
             sb.append(cleanDescription);
         }
         return sb.toString().replaceAll(",\\s*\\.", ".").replaceAll("\\s+", " ").trim();
+    }
+
+    @Override
+    public void trackProductView(Integer productId, Integer userId) {
+        if (userId == null) return;
+        userProductViewRepository.findFirstByUser_UserIdAndProduct_ProductId(userId, productId)
+                .ifPresentOrElse(
+                        view -> {
+                            view.setViewedAt(java.time.LocalDateTime.now());
+                            userProductViewRepository.save(view);
+                        },
+                        () -> {
+                            User user = userRepository.findById(userId).orElse(null);
+                            Product product = productRepository.findById(productId).orElse(null);
+                            if (user != null && product != null) {
+                                UserProductView newView = UserProductView.builder()
+                                        .user(user)
+                                        .product(product)
+                                        .category(product.getCategory())
+                                        .build();
+                                userProductViewRepository.save(newView);
+                            }
+                        }
+                );
+    }
+
+    @Override
+    public List<ProductResponse> getRecentlyViewedProducts(Integer userId) {
+        if (userId == null) return new ArrayList<>();
+        Pageable pageable = PageRequest.of(0, 30);
+        Page<UserProductView> views = userProductViewRepository.findByUser_UserIdOrderByViewedAtDesc(userId, pageable);
+        Set<Integer> seenProductIds = new HashSet<>();
+        return views.stream()
+                .filter(view -> seenProductIds.add(view.getProduct().getProductId()))
+                .limit(10)
+                .map(view -> productMapper.mapToResponse(view.getProduct()))
+                .collect(Collectors.toList());
+    }
+
+    @Override
+    public List<ProductResponse> getTopSellingProducts(int limit) {
+        Pageable pageable = PageRequest.of(0, limit);
+        Page<Product> products = productRepository.findTopSellingProducts(ProductStatus.ACTIVE, pageable);
+        return products.stream()
+                .map(productMapper::mapToResponse)
+                .collect(Collectors.toList());
     }
 }
