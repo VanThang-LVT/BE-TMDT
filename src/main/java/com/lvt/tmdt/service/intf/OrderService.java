@@ -11,6 +11,9 @@ import org.springframework.data.domain.Pageable;
 import java.time.LocalDateTime;
 import java.util.Map;
 
+import com.lvt.tmdt.dto.response.AdminReconciliationResponse;
+import com.lvt.tmdt.dto.response.SellerReconciliationResponse;
+
 public interface OrderService {
     OrderResponse placeOrder(Integer userId, OrderRequest request);
     List<OrderResponse> getMyOrders(Integer userId);
@@ -18,4 +21,6 @@ public interface OrderService {
     ShopOrderResponse updateShopOrderStatus(Integer userId, Long shopOrderId, ShopOrderStatus status, String cancelReason);
     ShopOrderResponse completeShopOrder(Integer userId, Long shopOrderId);
     Map<String, Long> getOrderCountsByStatus(Integer userId);
+    AdminReconciliationResponse getAdminReconciliation(String period);
+    SellerReconciliationResponse getSellerReconciliation(Integer userId, String period);
 }

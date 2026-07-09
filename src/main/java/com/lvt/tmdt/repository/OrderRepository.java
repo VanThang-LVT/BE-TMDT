@@ -7,6 +7,8 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import com.lvt.tmdt.enums.OrderStatus;
 import com.lvt.tmdt.enums.PaymentMethod;
+
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 import java.util.List;
@@ -25,4 +27,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             "FROM OrderItem oi JOIN oi.shopOrder so JOIN so.order o " +
             "WHERE oi.product.productId = :productId AND o.orderStatus <> 'CANCELLED'")
     Integer getTotalSalesByProductId(@Param("productId") Integer productId);
+
+    @Query("SELECT COALESCE(SUM(o.discountAmount), 0) FROM Order o WHERE o.orderStatus = 'COMPLETED' AND o.createdAt >= :start AND o.createdAt <= :end")
+    BigDecimal getTotalVoucherDiscountSponsored(@Param("start") LocalDateTime start, @Param("end") LocalDateTime end);
 }

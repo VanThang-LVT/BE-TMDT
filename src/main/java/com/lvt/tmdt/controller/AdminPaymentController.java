@@ -3,11 +3,15 @@ package com.lvt.tmdt.controller;
 import com.lvt.tmdt.dto.ApiResponse;
 import com.lvt.tmdt.dto.response.PaymentTransactionResponse;
 import com.lvt.tmdt.service.intf.PaymentService;
+import com.lvt.tmdt.service.intf.OrderService;
+import com.lvt.tmdt.dto.response.AdminReconciliationResponse;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/admin/payments")
@@ -16,6 +20,9 @@ public class AdminPaymentController {
 
     @Autowired
     private PaymentService paymentService;
+
+    @Autowired
+    private OrderService orderService;
 
     @GetMapping("/transactions")
     public ResponseEntity<ApiResponse<Page<PaymentTransactionResponse>>> getAllTransactions(
@@ -26,4 +33,12 @@ public class AdminPaymentController {
         Page<PaymentTransactionResponse> transactions = paymentService.getAllTransactions(keyword, status, page, size);
         return ResponseEntity.ok(ApiResponse.success("Lấy danh sách giao dịch thành công", transactions));
     }
+
+    @GetMapping("/reconciliation")
+    public ResponseEntity<ApiResponse<AdminReconciliationResponse>> getAdminReconciliation(
+            @RequestParam(defaultValue = "month") String period) {
+        AdminReconciliationResponse data = orderService.getAdminReconciliation(period);
+        return ResponseEntity.ok(ApiResponse.success("Lấy dữ liệu đối soát tài chính thành công", data));
+    }
 }
+

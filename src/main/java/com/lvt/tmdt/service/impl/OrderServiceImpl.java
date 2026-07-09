@@ -8,6 +8,8 @@ import com.lvt.tmdt.enums.PaymentMethod;
 import com.lvt.tmdt.enums.ShopOrderStatus;
 import com.lvt.tmdt.enums.OrderStatus;
 import com.lvt.tmdt.dto.response.ShopOrderResponse;
+import com.lvt.tmdt.dto.response.AdminReconciliationResponse;
+import com.lvt.tmdt.dto.response.SellerReconciliationResponse;
 import com.lvt.tmdt.mapper.OrderMapper;
 import com.lvt.tmdt.repository.CartItemRepository;
 import com.lvt.tmdt.repository.CategoryRepository;
@@ -30,6 +32,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
+import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -432,4 +435,247 @@ public class OrderServiceImpl implements OrderService {
 
         return orderMapper.mapShopOrderToResponse(saved);
     }
+
+    @Override
+    @Transactional(readOnly = true)
+    public AdminReconciliationResponse getAdminReconciliation(String period) {
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime start;
+        LocalDateTime end;
+
+        if ("week".equalsIgnoreCase(period)) {
+            start = now.with(TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
+                       .withHour(0).withMinute(0).withSecond(0).withNano(0);
+            end = start.plusDays(7).minusNanos(1);
+        } else if ("year".equalsIgnoreCase(period)) {
+            start = now.withDayOfYear(1).withHour(0).withMinute(0).withSecond(0).withNano(0);
+            end = start.plusYears(1).minusNanos(1);
+        } else {
+            start = now.withDayOfMonth(1).withHour(0).withMinute(0).withSecond(0).withNano(0);
+            end = start.plusMonths(1).minusNanos(1);
+        }
+
+        List<Object[]> statusRows = shopOrderRepository.getAdminReconciliationSummary(start, end);
+
+        long totalOrders = 0, completedOrders = 0, pendingOrders = 0, cancelledOrders = 0;
+        BigDecimal totalRevenue = BigDecimal.ZERO;
+        BigDecimal totalCommission = BigDecimal.ZERO;
+        BigDecimal totalSellerPayout = BigDecimal.ZERO;
+        BigDecimal pendingSettlement = BigDecimal.ZERO;
+
+        for (Object[] row : statusRows) {
+            ShopOrderStatus status = (ShopOrderStatus) row[0];
+            long cnt = (Long) row[1];
+            BigDecimal sub = toBigDecimal(row[2]);
+            BigDecimal com = toBigDecimal(row[3]);
+            BigDecimal sel = toBigDecimal(row[4]);
+            totalOrders += cnt;
+            if (status == ShopOrderStatus.COMPLETED) {
+                completedOrders = cnt;
+                totalRevenue = totalRevenue.add(sub);
+                totalCommission = totalCommission.add(com);
+                totalSellerPayout = totalSellerPayout.add(sel);
+            } else if (status == ShopOrderStatus.CANCELLED) {
+                cancelledOrders = cnt;
+            } else {
+                pendingOrders += cnt;
+                pendingSettlement = pendingSettlement.add(sel);
+            }
+        }
+
+        List<Object[]> shopRows = shopOrderRepository.getAdminReconciliationByShop(start, end);
+        List<Map<String, Object>> shopDetails = new ArrayList<>();
+        for (Object[] row : shopRows) {
+            Map<String, Object> shopMap = new HashMap<>();
+            shopMap.put("shopId", row[0]);
+            shopMap.put("shopName", row[1]);
+            shopMap.put("totalOrders", row[2]);
+            shopMap.put("completedOrders", row[3]);
+            shopMap.put("totalRevenue", row[4]);
+            shopMap.put("totalCommission", row[5]);
+            shopMap.put("sellerPayout", row[6]);
+            shopMap.put("pendingAmount", row[7]);
+            shopDetails.add(shopMap);
+        }
+
+        List<Object[]> monthRows;
+        if ("week".equalsIgnoreCase(period)) {
+            monthRows = shopOrderRepository.getAdminWeeklyReconciliation(start, end);
+        } else if ("year".equalsIgnoreCase(period)) {
+            monthRows = shopOrderRepository.getAdminYearlyReconciliation(start, end);
+        } else {
+            monthRows = shopOrderRepository.getAdminMonthlyReconciliation(start, end);
+        }
+        List<Map<String, Object>> monthlyDetails = buildMonthlyList(monthRows, period);
+
+        BigDecimal totalVoucherDiscount = orderRepository.getTotalVoucherDiscountSponsored(start, end);
+        BigDecimal netPlatformRevenue = totalCommission.subtract(totalVoucherDiscount);
+
+        return orderMapper.mapToAdminReconciliationResponse(
+                totalOrders, completedOrders, pendingOrders, cancelledOrders,
+                totalRevenue, totalCommission, totalSellerPayout, pendingSettlement,
+                totalVoucherDiscount, netPlatformRevenue, shopDetails, monthlyDetails
+        );
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public SellerReconciliationResponse getSellerReconciliation(Integer userId, String period) {
+        Shop shop = shopRepository.findByUser_UserId(userId)
+                .orElseThrow(() -> new IllegalArgumentException("Bạn chưa có gian hàng!"));
+        Integer shopId = shop.getShopId();
+
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime start;
+        LocalDateTime end;
+
+        if ("week".equalsIgnoreCase(period)) {
+            start = now.with(TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
+                       .withHour(0).withMinute(0).withSecond(0).withNano(0);
+            end = start.plusDays(7).minusNanos(1);
+        } else if ("year".equalsIgnoreCase(period)) {
+            start = now.withDayOfYear(1).withHour(0).withMinute(0).withSecond(0).withNano(0);
+            end = start.plusYears(1).minusNanos(1);
+        } else {
+            start = now.withDayOfMonth(1).withHour(0).withMinute(0).withSecond(0).withNano(0);
+            end = start.plusMonths(1).minusNanos(1);
+        }
+
+        List<Object[]> statusRows = shopOrderRepository.getSellerReconciliationSummary(shopId, start, end);
+
+        long totalOrders = 0, completedOrders = 0, pendingOrders = 0, cancelledOrders = 0;
+        BigDecimal totalRevenue = BigDecimal.ZERO;
+        BigDecimal totalCommission = BigDecimal.ZERO;
+        BigDecimal totalSellerPayout = BigDecimal.ZERO;
+        BigDecimal pendingSettlement = BigDecimal.ZERO;
+
+        for (Object[] row : statusRows) {
+            ShopOrderStatus status = (ShopOrderStatus) row[0];
+            long cnt = (Long) row[1];
+            BigDecimal sub = toBigDecimal(row[2]);
+            BigDecimal com = toBigDecimal(row[3]);
+            BigDecimal sel = toBigDecimal(row[4]);
+            totalOrders += cnt;
+            if (status == ShopOrderStatus.COMPLETED) {
+                completedOrders = cnt;
+                totalRevenue = totalRevenue.add(sub);
+                totalCommission = totalCommission.add(com);
+                totalSellerPayout = totalSellerPayout.add(sel);
+            } else if (status == ShopOrderStatus.CANCELLED) {
+                cancelledOrders = cnt;
+            } else {
+                pendingOrders += cnt;
+                pendingSettlement = pendingSettlement.add(sel);
+            }
+        }
+
+        List<Object[]> monthRows;
+        if ("week".equalsIgnoreCase(period)) {
+            monthRows = shopOrderRepository.getSellerWeeklyReconciliation(shopId, start, end);
+        } else if ("year".equalsIgnoreCase(period)) {
+            monthRows = shopOrderRepository.getSellerYearlyReconciliation(shopId, start, end);
+        } else {
+            monthRows = shopOrderRepository.getSellerMonthlyReconciliation(shopId, start, end);
+        }
+        List<Map<String, Object>> monthlyDetails = buildMonthlyList(monthRows, period);
+
+        List<ShopOrder> orders = shopOrderRepository.getSellerReconciliationOrders(shopId, start, end);
+        List<ShopOrderResponse> orderDetails = orders.stream()
+                .map(orderMapper::mapShopOrderToResponse)
+                .collect(Collectors.toList());
+
+        return orderMapper.mapToSellerReconciliationResponse(
+                totalOrders, completedOrders, pendingOrders, cancelledOrders,
+                totalRevenue, totalCommission, totalSellerPayout, pendingSettlement,
+                shop.getShopName(), monthlyDetails, orderDetails
+        );
+    }
+
+    private List<Map<String, Object>> buildMonthlyList(List<Object[]> rows, String period) {
+        LocalDateTime now = LocalDateTime.now();
+        Map<String, Map<String, Object>> map = new java.util.LinkedHashMap<>();
+
+        if ("week".equalsIgnoreCase(period)) {
+            for (int i = 0; i < 7; i++) {
+                String label = "w-" + i;
+                Map<String, Object> details = new HashMap<>();
+                details.put("month", label);
+                details.put("orderCount", 0L);
+                details.put("revenue", BigDecimal.ZERO);
+                details.put("commission", BigDecimal.ZERO);
+                details.put("sellerPayout", BigDecimal.ZERO);
+                map.put(label, details);
+            }
+            for (Object[] row : rows) {
+                int weekday = ((Number) row[0]).intValue();
+                String label = "w-" + weekday;
+                Map<String, Object> details = map.get(label);
+                if (details != null) {
+                    details.put("orderCount", ((Number) row[1]).longValue());
+                    details.put("revenue", toBigDecimal(row[2]));
+                    details.put("commission", toBigDecimal(row[3]));
+                    details.put("sellerPayout", toBigDecimal(row[4]));
+                }
+            }
+        } else if ("year".equalsIgnoreCase(period)) {
+            for (int i = 1; i <= 12; i++) {
+                String label = "y-" + i;
+                Map<String, Object> details = new HashMap<>();
+                details.put("month", label);
+                details.put("orderCount", 0L);
+                details.put("revenue", BigDecimal.ZERO);
+                details.put("commission", BigDecimal.ZERO);
+                details.put("sellerPayout", BigDecimal.ZERO);
+                map.put(label, details);
+            }
+            for (Object[] row : rows) {
+                int month = ((Number) row[0]).intValue();
+                String label = "y-" + month;
+                Map<String, Object> details = map.get(label);
+                if (details != null) {
+                    details.put("orderCount", ((Number) row[1]).longValue());
+                    details.put("revenue", toBigDecimal(row[2]));
+                    details.put("commission", toBigDecimal(row[3]));
+                    details.put("sellerPayout", toBigDecimal(row[4]));
+                }
+            }
+        } else {
+            LocalDateTime start = now.withDayOfMonth(1).withHour(0).withMinute(0).withSecond(0).withNano(0);
+            int daysInMonth = start.toLocalDate().lengthOfMonth();
+            for (int i = 1; i <= daysInMonth; i++) {
+                String label = "m-" + i;
+                Map<String, Object> details = new HashMap<>();
+                details.put("month", label);
+                details.put("orderCount", 0L);
+                details.put("revenue", BigDecimal.ZERO);
+                details.put("commission", BigDecimal.ZERO);
+                details.put("sellerPayout", BigDecimal.ZERO);
+                map.put(label, details);
+            }
+            for (Object[] row : rows) {
+                int day = ((Number) row[0]).intValue();
+                String label = "m-" + day;
+                Map<String, Object> details = map.get(label);
+                if (details != null) {
+                    details.put("orderCount", ((Number) row[1]).longValue());
+                    details.put("revenue", toBigDecimal(row[2]));
+                    details.put("commission", toBigDecimal(row[3]));
+                    details.put("sellerPayout", toBigDecimal(row[4]));
+                }
+            }
+        }
+        return new ArrayList<>(map.values());
+    }
+
+
+    private BigDecimal toBigDecimal(Object obj) {
+        if (obj == null)
+            return BigDecimal.ZERO;
+        if (obj instanceof BigDecimal)
+            return (BigDecimal) obj;
+        if (obj instanceof Number)
+            return new BigDecimal(obj.toString());
+        return BigDecimal.ZERO;
+    }
 }
+

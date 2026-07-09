@@ -17,6 +17,7 @@ import com.lvt.tmdt.sercurity.CustomUserDetails;
 import com.lvt.tmdt.service.intf.OrderService;
 import com.lvt.tmdt.dto.response.ShopOrderResponse;
 import com.lvt.tmdt.enums.ShopOrderStatus;
+import com.lvt.tmdt.dto.response.SellerReconciliationResponse;
 
 import java.util.List;
 import org.springframework.data.domain.Page;
@@ -167,4 +168,18 @@ public class ShopController {
                 .data(response)
                 .build());
     }
+
+    @GetMapping("/reconciliation")
+    @PreAuthorize("hasRole('SELLER')")
+    public ResponseEntity<ApiResponse<SellerReconciliationResponse>> getSellerReconciliation(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @RequestParam(defaultValue = "month") String period) {
+        SellerReconciliationResponse data = orderService.getSellerReconciliation(userDetails.getUserId(), period);
+        return ResponseEntity.ok(ApiResponse.<SellerReconciliationResponse>builder()
+                .success(true)
+                .message("Lấy dữ liệu đối soát tài chính thành công")
+                .data(data)
+                .build());
+    }
 }
+

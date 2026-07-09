@@ -19,6 +19,8 @@ public class VoucherUsageResponse {
     private String userEmail;
     private String userFullName;
     private Long orderId;
+    private String orderOriginalAmount;
+    private String orderDiscountAmount;
     private String orderTotalAmount;
     private LocalDateTime usedAt;
 }

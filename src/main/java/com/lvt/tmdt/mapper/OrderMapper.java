@@ -20,10 +20,13 @@ import com.lvt.tmdt.enums.ShopOrderStatus;
 import com.lvt.tmdt.repository.ReviewRepository;
 import com.lvt.tmdt.repository.VoucherRepository;
 import org.springframework.stereotype.Component;
+import com.lvt.tmdt.dto.response.AdminReconciliationResponse;
+import com.lvt.tmdt.dto.response.SellerReconciliationResponse;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 @Component
@@ -191,6 +194,47 @@ public class OrderMapper {
                 .price(item.getPrice())
                 .subtotal(item.getSubtotal())
                 .reviewed(reviewRepository != null && reviewRepository.existsByOrderItemOrderItemId(item.getOrderItemId()))
+                .build();
+    }
+
+    public SellerReconciliationResponse mapToSellerReconciliationResponse(
+            long totalOrders, long completedOrders, long pendingOrders, long cancelledOrders,
+            BigDecimal totalRevenue, BigDecimal totalCommission, BigDecimal totalSellerPayout,
+            BigDecimal pendingSettlement, String shopName, List<Map<String, Object>> monthlyDetails,
+            List<ShopOrderResponse> orderDetails) {
+        return SellerReconciliationResponse.builder()
+                .totalOrders(totalOrders)
+                .completedOrders(completedOrders)
+                .pendingOrders(pendingOrders)
+                .cancelledOrders(cancelledOrders)
+                .totalRevenue(totalRevenue)
+                .totalCommission(totalCommission)
+                .totalSellerPayout(totalSellerPayout)
+                .pendingSettlement(pendingSettlement)
+                .shopName(shopName)
+                .monthlyDetails(monthlyDetails)
+                .orderDetails(orderDetails)
+                .build();
+    }
+
+    public AdminReconciliationResponse mapToAdminReconciliationResponse(
+            long totalOrders, long completedOrders, long pendingOrders, long cancelledOrders,
+            BigDecimal totalRevenue, BigDecimal totalCommission, BigDecimal totalSellerPayout,
+            BigDecimal pendingSettlement, BigDecimal totalVoucherDiscount, BigDecimal netPlatformRevenue,
+            List<Map<String, Object>> shopDetails, List<Map<String, Object>> monthlyDetails) {
+        return AdminReconciliationResponse.builder()
+                .totalOrders(totalOrders)
+                .completedOrders(completedOrders)
+                .pendingOrders(pendingOrders)
+                .cancelledOrders(cancelledOrders)
+                .totalRevenue(totalRevenue)
+                .totalCommission(totalCommission)
+                .totalSellerPayout(totalSellerPayout)
+                .pendingSettlement(pendingSettlement)
+                .totalVoucherDiscount(totalVoucherDiscount)
+                .netPlatformRevenue(netPlatformRevenue)
+                .shopDetails(shopDetails)
+                .monthlyDetails(monthlyDetails)
                 .build();
     }
 }
