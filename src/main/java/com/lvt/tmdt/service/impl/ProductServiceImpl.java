@@ -55,7 +55,6 @@ import static java.util.concurrent.CompletableFuture.runAsync;
 @Slf4j
 public class ProductServiceImpl implements ProductService {
 
-
     private static final Executor AI_EXECUTOR = Executors.newFixedThreadPool(2);
 
     @Autowired
@@ -211,23 +210,20 @@ public class ProductServiceImpl implements ProductService {
     }
 
     @Override
-    public List<ProductResponse> getProductsBySeller(Integer userId, String keyword) {
+    public Page<ProductResponse> getProductsBySeller(Integer userId, String keyword, int page, int size) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy người dùng"));
 
         Shop shop = shopRepository.findByUser(user)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy cửa hàng của người dùng này"));
 
-        List<Product> products;
-        if (keyword != null && !keyword.trim().isEmpty()) {
-            products = productRepository.searchBySeller(shop.getShopId(), keyword.trim());
-        } else {
-            products = productRepository.findByShop_ShopId(shop.getShopId());
-        }
-        return products.stream()
-                .filter(p -> p.getStatus() != ProductStatus.DELETED)
-                .map(productMapper::mapToResponse)
-                .collect(Collectors.toList());
+        Pageable pageable = org.springframework.data.domain.PageRequest.of(page, size,
+                org.springframework.data.domain.Sort.by("createdAt").descending());
+
+        Page<Product> productPage = productRepository.searchBySeller(shop.getShopId(),
+                keyword != null && !keyword.trim().isEmpty() ? keyword.trim() : null, pageable);
+
+        return productPage.map(productMapper::mapToResponse);
     }
 
     @Override
@@ -243,16 +239,12 @@ public class ProductServiceImpl implements ProductService {
         }
 
         ProductStatus initialStatus = product.getStatus();
-        boolean requiresReapproval = (initialStatus == ProductStatus.ACTIVE)
-                && isReapprovalRequired(product, request, images);
 
         Category category = categoryRepository.findById(request.getCategoryId())
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy danh mục"));
         productMapper.updateEntityFromRequest(request, product, category);
 
-        if (initialStatus == ProductStatus.REJECTED) {
-            product.setStatus(ProductStatus.PENDING);
-        } else if (initialStatus == ProductStatus.ACTIVE && requiresReapproval) {
+        if (initialStatus == ProductStatus.REJECTED || initialStatus == ProductStatus.ACTIVE) {
             product.setStatus(ProductStatus.PENDING);
         }
 
@@ -312,28 +304,43 @@ public class ProductServiceImpl implements ProductService {
             }
         }
 
-        List<ProductVariant> existingVariants = new ArrayList<>(product.getVariants());
-        product.getVariants().clear();
-
         if (request.getVariants() != null && !request.getVariants().isEmpty()) {
+            List<Long> requestedVariantIds = request.getVariants().stream()
+                    .map(ProductVariantRequest::getVariantId)
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.toList());
+
+            product.getVariants()
+                    .removeIf(v -> v.getVariantId() != null && !requestedVariantIds.contains(v.getVariantId()));
+
             for (ProductVariantRequest vReq : request.getVariants()) {
                 ProductVariant variant = null;
                 if (vReq.getVariantId() != null) {
-                    variant = existingVariants.stream()
+                    variant = product.getVariants().stream()
                             .filter(v -> vReq.getVariantId().equals(v.getVariantId()))
                             .findFirst()
                             .orElse(null);
                 }
+
+                boolean isNew = false;
                 if (variant == null) {
                     variant = new ProductVariant();
                     variant.setProduct(product);
                     variant.setVariantAttributes(new ArrayList<>());
+                    isNew = true;
                 }
 
                 variant.setSku(vReq.getSku());
-                variant.setPrice(vReq.getPrice() != null ? vReq.getPrice() : request.getPrice());
-                variant.setStockQuantity(
-                        vReq.getStockQuantity() != null ? vReq.getStockQuantity() : request.getStockQuantity());
+                if (vReq.getPrice() != null) {
+                    variant.setPrice(vReq.getPrice());
+                } else if (request.getPrice() != null) {
+                    variant.setPrice(request.getPrice());
+                }
+
+                if (isNew) {
+                    variant.setStockQuantity(
+                            vReq.getStockQuantity() != null ? vReq.getStockQuantity() : request.getStockQuantity());
+                }
 
                 String imageUrl = vReq.getImageUrl();
                 if (imageUrl != null && imageUrl.startsWith("data:image")) {
@@ -386,7 +393,10 @@ public class ProductServiceImpl implements ProductService {
                         }
                     }
                 }
-                product.getVariants().add(variant);
+
+                if (isNew) {
+                    product.getVariants().add(variant);
+                }
             }
         }
 
@@ -405,51 +415,30 @@ public class ProductServiceImpl implements ProductService {
         return productMapper.mapToResponse(saved);
     }
 
-    private boolean isReapprovalRequired(Product product, ProductRequest request, List<MultipartFile> images) {
-        if (!Objects.equals(product.getProductName(), request.getProductName()))
-            return true;
-        if (!Objects.equals(product.getDescription(), request.getDescription()))
-            return true;
-        if (!Objects.equals(product.getBrand(), request.getBrand()))
-            return true;
-        if (!Objects.equals(product.getKeywords(), request.getKeywords()))
-            return true;
-        if (!Objects.equals(product.getSpecifications(), request.getSpecifications()))
-            return true;
+    @Override
+    public void updateStock(Integer productId, Long variantId, Integer stockQuantity, Integer userId) {
+        Product product = productRepository.findById(productId)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy sản phẩm"));
 
-        if (product.getCategory() == null
-                || !Objects.equals(product.getCategory().getCategoryId(), request.getCategoryId()))
-            return true;
-
-        if (product.getPrice() == null && request.getPrice() != null)
-            return true;
-        if (product.getPrice() != null && request.getPrice() == null)
-            return true;
-        if (product.getPrice() != null && request.getPrice() != null
-                && product.getPrice().compareTo(request.getPrice()) != 0)
-            return true;
-
-        if (images != null && !images.isEmpty() && images.stream().anyMatch(f -> !f.isEmpty()))
-            return true;
-
-        Map<Integer, String> requestAttrs = request.getAttributes() != null ? request.getAttributes() : new HashMap<>();
-        Map<Integer, String> currentAttrs = new HashMap<>();
-        if (product.getAttributeValues() != null) {
-            for (ProductAttributeValue val : product.getAttributeValues()) {
-                if (val.getCategoryAttribute() != null) {
-                    currentAttrs.put(val.getCategoryAttribute().getAttrId(), val.getValueString());
-                }
-            }
+        if (!product.getShop().getUser().getUserId().equals(userId)) {
+            throw new RuntimeException("Không có quyền cập nhật tồn kho sản phẩm này");
         }
-        if (!currentAttrs.equals(requestAttrs))
-            return true;
 
-        if (product.getVariants().size() != (request.getVariants() == null ? 0 : request.getVariants().size()))
-            return true;
-        if (request.getVariants() != null && !request.getVariants().isEmpty())
-            return true;
+        if (stockQuantity == null || stockQuantity < 0) {
+            throw new RuntimeException("Số lượng tồn kho không hợp lệ");
+        }
 
-        return false;
+        if (variantId != null) {
+            ProductVariant variant = product.getVariants().stream()
+                    .filter(v -> v.getVariantId().equals(variantId))
+                    .findFirst()
+                    .orElseThrow(() -> new RuntimeException("Không tìm thấy biến thể"));
+            variant.setStockQuantity(stockQuantity);
+        } else {
+            product.setStockQuantity(stockQuantity);
+        }
+
+        productRepository.save(product);
     }
 
     @Override
@@ -484,12 +473,11 @@ public class ProductServiceImpl implements ProductService {
 
             }
         }
-        
+
         Page<Product> products = productRepository.searchProductsForAdmin(
                 keyword != null && !keyword.trim().isEmpty() ? keyword.trim() : null,
                 productStatus,
-                pageable
-        );
+                pageable);
         return products.map(productMapper::mapToResponse);
     }
 
@@ -610,7 +598,8 @@ public class ProductServiceImpl implements ProductService {
                     Product p = productMap.get(id);
                     if (p != null && p.getStatus() == ProductStatus.ACTIVE) {
                         boolean matchShop = (shopId == null) || p.getShop().getShopId().equals(shopId);
-                        boolean matchCat = (categoryIds == null) || categoryIds.contains(p.getCategory().getCategoryId());
+                        boolean matchCat = (categoryIds == null)
+                                || categoryIds.contains(p.getCategory().getCategoryId());
                         if (matchShop && matchCat) {
                             products.add(p);
                         }
@@ -673,7 +662,9 @@ public class ProductServiceImpl implements ProductService {
                 ? productRepository.findFromProductId(fromProductId)
                 : productRepository.findAll();
         int count = 0;
-        log.info("Bắt đầu tiến trình CÀN QUÉT VÀ LÀM GIÀU TỪ KHÓA (AI Enrichment) cho {} sản phẩm (bắt đầu từ ID: {})...", products.size(), fromProductId);
+        log.info(
+                "Bắt đầu tiến trình CÀN QUÉT VÀ LÀM GIÀU TỪ KHÓA (AI Enrichment) cho {} sản phẩm (bắt đầu từ ID: {})...",
+                products.size(), fromProductId);
 
         for (Product product : products) {
             if (product.getStatus() != ProductStatus.DELETED && product.getStatus() != ProductStatus.REJECTED) {
@@ -697,7 +688,7 @@ public class ProductServiceImpl implements ProductService {
             }
 
             aiSearchClientService.vectorizeProduct(product.getProductId(), finalContextForVectorDB);
-            
+
             return true;
         } catch (Exception e) {
             log.error("Lỗi khi xử lý AI Enrichment cho sản phẩm ID {}: {}", product.getProductId(), e.getMessage());
@@ -764,7 +755,8 @@ public class ProductServiceImpl implements ProductService {
 
     @Override
     public void trackProductView(Integer productId, Integer userId) {
-        if (userId == null) return;
+        if (userId == null)
+            return;
         userProductViewRepository.findFirstByUser_UserIdAndProduct_ProductId(userId, productId)
                 .ifPresentOrElse(
                         view -> {
@@ -782,13 +774,13 @@ public class ProductServiceImpl implements ProductService {
                                         .build();
                                 userProductViewRepository.save(newView);
                             }
-                        }
-                );
+                        });
     }
 
     @Override
     public List<ProductResponse> getRecentlyViewedProducts(Integer userId) {
-        if (userId == null) return new ArrayList<>();
+        if (userId == null)
+            return new ArrayList<>();
         Pageable pageable = PageRequest.of(0, 30);
         Page<UserProductView> views = userProductViewRepository.findByUser_UserIdOrderByViewedAtDesc(userId, pageable);
         Set<Integer> seenProductIds = new HashSet<>();

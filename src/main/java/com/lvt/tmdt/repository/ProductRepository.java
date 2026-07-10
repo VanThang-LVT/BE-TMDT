@@ -18,10 +18,10 @@ public interface ProductRepository extends JpaRepository<Product, Integer> {
     
     @Query("SELECT p " +
             "FROM Product p " +
-            "WHERE p.shop.shopId = :shopId " +
+            "WHERE p.shop.shopId = :shopId AND p.status != 'DELETED' " +
             "AND (:keyword IS NULL OR LOWER(p.productName) LIKE LOWER(CONCAT('%', :keyword, '%')) " +
             "OR LOWER(p.brand) LIKE LOWER(CONCAT('%', :keyword, '%')))")
-    List<Product> searchBySeller(@Param("shopId") Integer shopId, @Param("keyword") String keyword);
+    Page<Product> searchBySeller(@Param("shopId") Integer shopId, @Param("keyword") String keyword, Pageable pageable);
 
 
     @Query("SELECT p " +

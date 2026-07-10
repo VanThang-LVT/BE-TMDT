@@ -33,10 +33,12 @@ public class ProductController {
 
     @GetMapping
     @PreAuthorize("hasRole('SELLER')")
-    public ResponseEntity<List<ProductResponse>> getMyProducts(
+    public ResponseEntity<org.springframework.data.domain.Page<ProductResponse>> getMyProducts(
             @RequestParam(required = false) String keyword,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size,
             @AuthenticationPrincipal CustomUserDetails userDetails) {
-        List<ProductResponse> responses = productService.getProductsBySeller(userDetails.getUserId(), keyword);
+        org.springframework.data.domain.Page<ProductResponse> responses = productService.getProductsBySeller(userDetails.getUserId(), keyword, page, size);
         return ResponseEntity.ok(responses);
     }
 
@@ -50,6 +52,21 @@ public class ProductController {
         try {
             ProductResponse response = productService.updateProduct(productId, request, userDetails.getUserId(), images);
             return ResponseEntity.ok(response);
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body("{\"message\": \"" + e.getMessage() + "\"}");
+        }
+    }
+
+    @PatchMapping("/{productId}/stock")
+    @PreAuthorize("hasRole('SELLER')")
+    public ResponseEntity<?> updateStock(
+            @PathVariable Integer productId,
+            @RequestParam(required = false) Long variantId,
+            @RequestParam Integer stockQuantity,
+            @AuthenticationPrincipal CustomUserDetails userDetails) {
+        try {
+            productService.updateStock(productId, variantId, stockQuantity, userDetails.getUserId());
+            return ResponseEntity.ok().body("{\"message\": \"Cập nhật tồn kho thành công\"}");
         } catch (Exception e) {
             return ResponseEntity.badRequest().body("{\"message\": \"" + e.getMessage() + "\"}");
         }

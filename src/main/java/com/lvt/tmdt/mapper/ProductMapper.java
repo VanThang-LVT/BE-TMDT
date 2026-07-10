@@ -154,7 +154,6 @@ public class ProductMapper {
         product.setProductName(request.getProductName());
         product.setDescription(request.getDescription());
         product.setPrice(request.getPrice());
-        product.setStockQuantity(request.getStockQuantity());
         product.setBrand(request.getBrand());
         product.setKeywords(request.getKeywords());
         product.setSpecifications(request.getSpecifications());

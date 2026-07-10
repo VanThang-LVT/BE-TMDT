@@ -9,8 +9,9 @@ import java.util.List;
 
 public interface ProductService {
     ProductResponse createProduct(ProductRequest request, Integer userId, List<MultipartFile> images);
-    List<ProductResponse> getProductsBySeller(Integer userId, String keyword);
+    Page<ProductResponse> getProductsBySeller(Integer userId, String keyword, int page, int size);
     ProductResponse updateProduct(Integer productId, ProductRequest request, Integer userId, List<MultipartFile> images);
+    void updateStock(Integer productId, Long variantId, Integer stockQuantity, Integer userId);
     void deleteProduct(Integer productId, Integer userId);
     Page<ProductResponse> getAllProductsForAdmin(String keyword, String status, int page, int size);
     ProductResponse approveProduct(Integer productId);
