@@ -559,7 +559,7 @@ public class ProductServiceImpl implements ProductService {
     }
 
     @Override
-    public List<ProductResponse> getAllActiveProducts(String keyword, String prompt, Short categoryId) {
+    public List<ProductResponse> getAllActiveProducts(String keyword, String prompt, Short categoryId, Integer shopId) {
         String kw = (keyword != null && !keyword.trim().isEmpty()) ? keyword.trim() : null;
         String pr = (prompt != null && !prompt.trim().isEmpty()) ? prompt.trim() : null;
         List<Product> products = new ArrayList<>();
@@ -609,8 +609,9 @@ public class ProductServiceImpl implements ProductService {
                 for (Integer id : aiProductIds) {
                     Product p = productMap.get(id);
                     if (p != null && p.getStatus() == ProductStatus.ACTIVE) {
-
-                        if (categoryIds == null || categoryIds.contains(p.getCategory().getCategoryId())) {
+                        boolean matchShop = (shopId == null) || p.getShop().getShopId().equals(shopId);
+                        boolean matchCat = (categoryIds == null) || categoryIds.contains(p.getCategory().getCategoryId());
+                        if (matchShop && matchCat) {
                             products.add(p);
                         }
                     }
@@ -618,22 +619,22 @@ public class ProductServiceImpl implements ProductService {
             } else {
                 log.warn("AI search không có kết quả, fallback về tìm kiếm MySQL truyền thống bằng prompt");
                 if (categoryIds != null) {
-                    products = productRepository.searchActiveProductsByCategoryIds(pr, categoryIds);
+                    products = productRepository.searchActiveProductsByCategoryIds(pr, categoryIds, shopId);
                 } else {
-                    products = productRepository.searchAllActiveProducts(pr);
+                    products = productRepository.searchAllActiveProducts(pr, shopId);
                 }
             }
         } else if (kw != null) {
             if (categoryIds != null) {
-                products = productRepository.searchActiveProductsByCategoryIds(kw, categoryIds);
+                products = productRepository.searchActiveProductsByCategoryIds(kw, categoryIds, shopId);
             } else {
-                products = productRepository.searchAllActiveProducts(kw);
+                products = productRepository.searchAllActiveProducts(kw, shopId);
             }
         } else {
             if (categoryIds != null) {
-                products = productRepository.searchActiveProductsByCategoryIds(null, categoryIds);
+                products = productRepository.searchActiveProductsByCategoryIds(null, categoryIds, shopId);
             } else {
-                products = productRepository.searchAllActiveProducts(null);
+                products = productRepository.searchAllActiveProducts(null, shopId);
             }
         }
 

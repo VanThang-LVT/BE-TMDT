@@ -96,7 +96,15 @@ public class ShopServiceImpl implements ShopService {
     public ShopResponse getShopById(Integer id) {
         Shop shop = shopRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy cửa hàng"));
-        return shopMapper.mapToResponse(shop);
+        ShopResponse response = shopMapper.mapToResponse(shop);
+        
+        Integer totalProducts = productRepository.countByShop_ShopId(shop.getShopId());
+        Double avgRating = reviewRepository.getAverageRatingByShopId(shop.getShopId());
+        
+        response.setTotalProducts(totalProducts != null ? totalProducts : 0);
+        response.setAverageRating(avgRating != null ? Math.round(avgRating * 10.0) / 10.0 : 0.0);
+        
+        return response;
     }
 
     @Override

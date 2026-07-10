@@ -23,8 +23,9 @@ public class PublicProductController {
     public ResponseEntity<List<ProductResponse>> getActiveProducts(
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String prompt,
-            @RequestParam(required = false) Short categoryId) {
-        List<ProductResponse> responses = productService.getAllActiveProducts(keyword, prompt, categoryId);
+            @RequestParam(required = false) Short categoryId,
+            @RequestParam(required = false) Integer shopId) {
+        List<ProductResponse> responses = productService.getAllActiveProducts(keyword, prompt, categoryId, shopId);
         return ResponseEntity.ok(responses);
     }
 

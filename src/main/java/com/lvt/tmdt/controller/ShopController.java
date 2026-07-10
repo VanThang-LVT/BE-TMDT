@@ -77,6 +77,26 @@ public class ShopController {
         }
     }
 
+    @GetMapping("/public/{shopId}")
+    public ResponseEntity<ApiResponse<ShopResponse>> getPublicShop(@PathVariable Integer shopId) {
+        try {
+            ShopResponse response = shopService.getShopById(shopId);
+            if (response.getStatus() != ShopStatus.ACTIVE) {
+                throw new RuntimeException("Gian hàng này hiện đang không hoạt động.");
+            }
+            return ResponseEntity.ok(ApiResponse.<ShopResponse>builder()
+                    .success(true)
+                    .message("Lấy thông tin gian hàng thành công")
+                    .data(response)
+                    .build());
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(ApiResponse.<ShopResponse>builder()
+                    .success(false)
+                    .message(e.getMessage())
+                    .build());
+        }
+    }
+
     @GetMapping("/admin/list")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<List<ShopResponse>>> getAllShops(

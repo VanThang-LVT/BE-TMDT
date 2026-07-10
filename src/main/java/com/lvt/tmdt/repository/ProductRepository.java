@@ -39,17 +39,19 @@ public interface ProductRepository extends JpaRepository<Product, Integer> {
     @Query("SELECT p " +
             "FROM Product p " +
             "WHERE p.status = 'ACTIVE' " +
+            "AND (:shopId IS NULL OR p.shop.shopId = :shopId) " +
             "AND p.category.categoryId IN :categoryIds " +
             "AND (:keyword IS NULL OR LOWER(p.productName) LIKE LOWER(CONCAT('%', :keyword, '%')) " +
             "OR LOWER(p.brand) LIKE LOWER(CONCAT('%', :keyword, '%')))")
-    List<Product> searchActiveProductsByCategoryIds(@Param("keyword") String keyword, @Param("categoryIds") List<Short> categoryIds);
+    List<Product> searchActiveProductsByCategoryIds(@Param("keyword") String keyword, @Param("categoryIds") List<Short> categoryIds, @Param("shopId") Integer shopId);
 
     @Query("SELECT p " +
             "FROM Product p " +
             "WHERE p.status = 'ACTIVE' " +
+            "AND (:shopId IS NULL OR p.shop.shopId = :shopId) " +
             "AND (:keyword IS NULL OR LOWER(p.productName) LIKE LOWER(CONCAT('%', :keyword, '%')) " +
             "OR LOWER(p.brand) LIKE LOWER(CONCAT('%', :keyword, '%')))")
-    List<Product> searchAllActiveProducts(@Param("keyword") String keyword);
+    List<Product> searchAllActiveProducts(@Param("keyword") String keyword, @Param("shopId") Integer shopId);
 
     @Query("SELECT p FROM Product p WHERE p.productId >= :fromProductId")
     List<Product> findFromProductId(@Param("fromProductId") Integer fromProductId);
