@@ -96,6 +96,9 @@ public class ProductServiceImpl implements ProductService {
     @Autowired
     private AIEnrichmentService aiEnrichmentService;
 
+    @Autowired
+    private com.lvt.tmdt.service.intf.AiModerationService aiModerationService;
+
     @Override
     public ProductResponse createProduct(ProductRequest request, Integer userId, List<MultipartFile> images) {
         User user = userRepository.findById(userId)
@@ -205,6 +208,9 @@ public class ProductServiceImpl implements ProductService {
 
         final Product finalProductForAI = saved;
         runAsync(() -> processProductAIEnrichment(finalProductForAI), AI_EXECUTOR);
+
+        String fullText = generateFullTextForAI(saved, true);
+        aiModerationService.moderateProductAsync(saved.getProductId(), fullText);
 
         return productMapper.mapToResponse(saved);
     }
@@ -411,6 +417,11 @@ public class ProductServiceImpl implements ProductService {
 
         final Product finalProductForAI = saved;
         runAsync(() -> processProductAIEnrichment(finalProductForAI), AI_EXECUTOR);
+
+        if (saved.getStatus() == ProductStatus.PENDING) {
+            String fullText = generateFullTextForAI(saved, true);
+            aiModerationService.moderateProductAsync(saved.getProductId(), fullText);
+        }
 
         return productMapper.mapToResponse(saved);
     }
