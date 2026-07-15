@@ -20,7 +20,9 @@ public interface ProductRepository extends JpaRepository<Product, Integer> {
             "FROM Product p " +
             "WHERE p.shop.shopId = :shopId AND p.status != 'DELETED' " +
             "AND (:keyword IS NULL OR LOWER(p.productName) LIKE LOWER(CONCAT('%', :keyword, '%')) " +
-            "OR LOWER(p.brand) LIKE LOWER(CONCAT('%', :keyword, '%')))")
+            "OR LOWER(p.brand) LIKE LOWER(CONCAT('%', :keyword, '%')) " +
+            "OR LOWER(p.keywords) LIKE LOWER(CONCAT('%', :keyword, '%')) " +
+            "OR LOWER(p.category.categoryName) LIKE LOWER(CONCAT('%', :keyword, '%')))")
     Page<Product> searchBySeller(@Param("shopId") Integer shopId, @Param("keyword") String keyword, Pageable pageable);
 
 
@@ -30,7 +32,9 @@ public interface ProductRepository extends JpaRepository<Product, Integer> {
             "AND (:status IS NULL OR p.status = :status) " +
             "AND (:keyword IS NULL " +
             "     OR LOWER(p.productName) LIKE LOWER(CONCAT('%', :keyword, '%')) " +
-            "     OR LOWER(p.shop.shopName) LIKE LOWER(CONCAT('%', :keyword, '%')))")
+            "     OR LOWER(p.shop.shopName) LIKE LOWER(CONCAT('%', :keyword, '%')) " +
+            "     OR LOWER(p.keywords) LIKE LOWER(CONCAT('%', :keyword, '%')) " +
+            "     OR LOWER(p.category.categoryName) LIKE LOWER(CONCAT('%', :keyword, '%')))")
     Page<Product> searchProductsForAdmin(
             @Param("keyword") String keyword,
             @Param("status") ProductStatus status,
@@ -38,19 +42,23 @@ public interface ProductRepository extends JpaRepository<Product, Integer> {
 
     @Query("SELECT p " +
             "FROM Product p " +
-            "WHERE p.status = 'ACTIVE' " +
+            "WHERE p.status = 'ACTIVE' AND p.shop.status = 'ACTIVE' " +
             "AND (:shopId IS NULL OR p.shop.shopId = :shopId) " +
             "AND p.category.categoryId IN :categoryIds " +
             "AND (:keyword IS NULL OR LOWER(p.productName) LIKE LOWER(CONCAT('%', :keyword, '%')) " +
-            "OR LOWER(p.brand) LIKE LOWER(CONCAT('%', :keyword, '%')))")
+            "OR LOWER(p.brand) LIKE LOWER(CONCAT('%', :keyword, '%')) " +
+            "OR LOWER(p.keywords) LIKE LOWER(CONCAT('%', :keyword, '%')) " +
+            "OR LOWER(p.category.categoryName) LIKE LOWER(CONCAT('%', :keyword, '%')))")
     List<Product> searchActiveProductsByCategoryIds(@Param("keyword") String keyword, @Param("categoryIds") List<Short> categoryIds, @Param("shopId") Integer shopId);
 
     @Query("SELECT p " +
             "FROM Product p " +
-            "WHERE p.status = 'ACTIVE' " +
+            "WHERE p.status = 'ACTIVE' AND p.shop.status = 'ACTIVE' " +
             "AND (:shopId IS NULL OR p.shop.shopId = :shopId) " +
             "AND (:keyword IS NULL OR LOWER(p.productName) LIKE LOWER(CONCAT('%', :keyword, '%')) " +
-            "OR LOWER(p.brand) LIKE LOWER(CONCAT('%', :keyword, '%')))")
+            "OR LOWER(p.brand) LIKE LOWER(CONCAT('%', :keyword, '%')) " +
+            "OR LOWER(p.keywords) LIKE LOWER(CONCAT('%', :keyword, '%')) " +
+            "OR LOWER(p.category.categoryName) LIKE LOWER(CONCAT('%', :keyword, '%')))")
     List<Product> searchAllActiveProducts(@Param("keyword") String keyword, @Param("shopId") Integer shopId);
 
     @Query("SELECT p FROM Product p WHERE p.productId >= :fromProductId")
@@ -60,7 +68,7 @@ public interface ProductRepository extends JpaRepository<Product, Integer> {
            "LEFT JOIN OrderItem oi ON oi.product = p " +
            "LEFT JOIN oi.shopOrder so " +
            "LEFT JOIN so.order o " +
-           "WHERE p.status = :status " +
+           "WHERE p.status = :status AND p.shop.status = 'ACTIVE' " +
            "GROUP BY p " +
            "ORDER BY COALESCE(SUM(CASE WHEN o.orderStatus <> 'CANCELLED' THEN oi.quantity ELSE 0 END), 0) DESC")
     Page<Product> findTopSellingProducts(@Param("status") ProductStatus status, Pageable pageable);

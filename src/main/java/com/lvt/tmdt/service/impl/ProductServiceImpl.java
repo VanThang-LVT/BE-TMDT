@@ -607,7 +607,7 @@ public class ProductServiceImpl implements ProductService {
 
                 for (Integer id : aiProductIds) {
                     Product p = productMap.get(id);
-                    if (p != null && p.getStatus() == ProductStatus.ACTIVE) {
+                    if (p != null && p.getStatus() == ProductStatus.ACTIVE && p.getShop().getStatus() == com.lvt.tmdt.enums.ShopStatus.ACTIVE) {
                         boolean matchShop = (shopId == null) || p.getShop().getShopId().equals(shopId);
                         boolean matchCat = (categoryIds == null)
                                 || categoryIds.contains(p.getCategory().getCategoryId());
@@ -748,11 +748,7 @@ public class ProductServiceImpl implements ProductService {
             }
         }
 
-        if (product.getSpecifications() != null && !product.getSpecifications().trim().isEmpty()) {
-            sb.append(product.getSpecifications()).append(". ");
-        } else {
-            sb.append(". ");
-        }
+        sb.append(". ");
         if (includeDescription && product.getDescription() != null) {
             String cleanDescription = product.getDescription().replaceAll("<[^>]*>", " ").replaceAll("\\s+", " ")
                     .trim();

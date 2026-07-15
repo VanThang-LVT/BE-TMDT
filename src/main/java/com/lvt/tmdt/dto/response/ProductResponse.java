@@ -21,7 +21,6 @@ public class ProductResponse {
     private Integer salesCount;
     private String brand;
     private String keywords;
-    private String specifications;
     private Integer mainImageId;
     private List<Integer> imageIds;
     private Map<String, String> attributes;

@@ -53,12 +53,6 @@ public class Product {
     @Column(name = "keywords", length = 500)
     private String keywords;
 
-    @Column(name = "specifications", columnDefinition = "TEXT")
-    private String specifications;
-
-    @Column(name = "search_text", columnDefinition = "TEXT")
-    private String searchText;
-
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false)
     private ProductStatus status;

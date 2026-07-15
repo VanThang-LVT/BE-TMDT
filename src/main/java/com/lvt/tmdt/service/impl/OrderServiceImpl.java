@@ -355,6 +355,16 @@ public class OrderServiceImpl implements OrderService {
         if (!shopOrder.getShop().getShopId().equals(shop.getShopId())) {
             throw new IllegalArgumentException("Đơn hàng không thuộc về gian hàng của bạn");
         }
+
+        if (shopOrder.getStatus() == ShopOrderStatus.CANCELLED || shopOrder.getStatus() == ShopOrderStatus.COMPLETED) {
+            throw new IllegalArgumentException("Không thể thay đổi trạng thái của đơn hàng đã Hoàn thành hoặc Đã hủy");
+        }
+
+        if (status == ShopOrderStatus.CANCELLED) {
+            if (shopOrder.getStatus() != ShopOrderStatus.UNPAID && shopOrder.getStatus() != ShopOrderStatus.PENDING) {
+                throw new IllegalArgumentException("Người bán chỉ có thể hủy đơn hàng khi đang chờ thanh toán hoặc chờ xác nhận");
+            }
+        }
         
         String oldStatusStr = shopOrder.getStatus().name();
         String newStatusStr = status.name();
@@ -369,6 +379,19 @@ public class OrderServiceImpl implements OrderService {
         if (status == ShopOrderStatus.CANCELLED) {
             refundSuccess = processRefundIfVnpay(saved);
             restoreStock(saved);
+
+            String notifTitle = "Đơn hàng đã bị hủy";
+            String notifContent = String.format("Đơn hàng #%s của bạn từ gian hàng %s đã bị hủy. Lý do: %s", 
+                saved.getOrder().getOrderId(), 
+                shop.getShopName(), 
+                cancelReason != null ? cancelReason : "Không có lý do");
+            Notification notification = Notification.builder()
+                .user(saved.getOrder().getUser())
+                .title(notifTitle)
+                .content(notifContent)
+                .isRead(false)
+                .build();
+            notificationRepository.save(notification);
         }
         
         OrderStatusHistory history = OrderStatusHistory.builder()
@@ -723,6 +746,20 @@ public class OrderServiceImpl implements OrderService {
 
         boolean refundSuccess = processRefundIfVnpay(saved);
         restoreStock(saved);
+
+        // Gửi thông báo cho khách hàng
+        String notifTitle = "Đơn hàng đã bị hủy";
+        String notifContent = String.format("Đơn hàng #%s của bạn từ gian hàng %s đã bị Quản trị viên hủy. Lý do: %s", 
+            saved.getOrder().getOrderId(), 
+            saved.getShop().getShopName(), 
+            cancelReason != null ? cancelReason : "Không có lý do");
+        Notification notification = Notification.builder()
+            .user(saved.getOrder().getUser())
+            .title(notifTitle)
+            .content(notifContent)
+            .isRead(false)
+            .build();
+        notificationRepository.save(notification);
 
         OrderStatusHistory history = OrderStatusHistory.builder()
                 .shopOrder(saved)
