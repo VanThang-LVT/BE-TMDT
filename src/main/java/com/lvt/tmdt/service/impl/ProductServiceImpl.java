@@ -2,6 +2,8 @@ package com.lvt.tmdt.service.impl;
 
 import com.lvt.tmdt.dto.request.ProductRequest;
 import com.lvt.tmdt.dto.response.ProductResponse;
+import com.lvt.tmdt.enums.ShopStatus;
+import com.lvt.tmdt.service.intf.AiModerationService;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -39,7 +41,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.scheduling.annotation.Async;
 
 import org.springframework.web.multipart.MultipartFile;
-import java.io.IOException;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -97,7 +98,7 @@ public class ProductServiceImpl implements ProductService {
     private AIEnrichmentService aiEnrichmentService;
 
     @Autowired
-    private com.lvt.tmdt.service.intf.AiModerationService aiModerationService;
+    private AiModerationService aiModerationService;
 
     @Override
     public ProductResponse createProduct(ProductRequest request, Integer userId, List<MultipartFile> images) {
@@ -206,9 +207,11 @@ public class ProductServiceImpl implements ProductService {
         notificationService.sendToAllAdmins("Sản phẩm mới chờ duyệt",
                 "Cửa hàng " + shop.getShopName() + " vừa đăng sản phẩm mới: " + saved.getProductName());
 
+        //Embeding
         final Product finalProductForAI = saved;
         runAsync(() -> processProductAIEnrichment(finalProductForAI), AI_EXECUTOR);
 
+        //Kiem duyet
         String fullText = generateFullTextForAI(saved, true);
         aiModerationService.moderateProductAsync(saved.getProductId(), fullText);
 
@@ -415,9 +418,11 @@ public class ProductServiceImpl implements ProductService {
                     "Cửa hàng " + saved.getShop().getShopName() + " vừa cập nhật sản phẩm: " + saved.getProductName());
         }
 
+        // Embeding
         final Product finalProductForAI = saved;
         runAsync(() -> processProductAIEnrichment(finalProductForAI), AI_EXECUTOR);
 
+        // kiem duyet
         if (saved.getStatus() == ProductStatus.PENDING) {
             String fullText = generateFullTextForAI(saved, true);
             aiModerationService.moderateProductAsync(saved.getProductId(), fullText);
@@ -587,18 +592,10 @@ public class ProductServiceImpl implements ProductService {
 
         if (pr != null) {
             log.info("Câu tìm kiếm gốc của khách: {}", pr);
-
-            boolean useAIQueryExpansion = false;
-
             String queryForVectorDB = pr;
-            if (useAIQueryExpansion) {
-                queryForVectorDB = aiEnrichmentService.rewriteUserQuery(pr);
-                log.info("Đang tìm kiếm bằng AI Vector với câu đã mở rộng: {}", queryForVectorDB);
-            } else {
-                log.info("Đang tìm kiếm bằng AI Vector với câu gốc (Direct Search): {}", queryForVectorDB);
-            }
+            log.info("Đang tìm kiếm bằng AI Vector với câu gốc (Direct Search): {}", queryForVectorDB);
 
-            List<Integer> aiProductIds = aiSearchClientService.searchProductIds(queryForVectorDB, 20);
+            List<Integer> aiProductIds = aiSearchClientService.searchProductIds(queryForVectorDB, 20, 2.0);
 
             if (aiProductIds != null && !aiProductIds.isEmpty()) {
                 List<Product> dbProducts = productRepository.findAllById(aiProductIds);
@@ -607,21 +604,10 @@ public class ProductServiceImpl implements ProductService {
 
                 for (Integer id : aiProductIds) {
                     Product p = productMap.get(id);
-                    if (p != null && p.getStatus() == ProductStatus.ACTIVE && p.getShop().getStatus() == com.lvt.tmdt.enums.ShopStatus.ACTIVE) {
-                        boolean matchShop = (shopId == null) || p.getShop().getShopId().equals(shopId);
-                        boolean matchCat = (categoryIds == null)
-                                || categoryIds.contains(p.getCategory().getCategoryId());
-                        if (matchShop && matchCat) {
-                            products.add(p);
-                        }
+                    if (p != null && p.getStatus() == ProductStatus.ACTIVE
+                            && p.getShop().getStatus() == ShopStatus.ACTIVE) {
+                        products.add(p);
                     }
-                }
-            } else {
-                log.warn("AI search không có kết quả, fallback về tìm kiếm MySQL truyền thống bằng prompt");
-                if (categoryIds != null) {
-                    products = productRepository.searchActiveProductsByCategoryIds(pr, categoryIds, shopId);
-                } else {
-                    products = productRepository.searchAllActiveProducts(pr, shopId);
                 }
             }
         } else if (kw != null) {

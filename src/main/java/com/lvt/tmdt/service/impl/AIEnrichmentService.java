@@ -26,36 +26,29 @@ public class AIEnrichmentService {
         ObjectMapper mapper = new ObjectMapper();
 
         String prompt = String.format("""
-                Bạn là AI chuyên tạo dữ liệu phục vụ Semantic Search cho sàn thương mại điện tử.
+                Bạn là AI chuyên tạo dữ liệu phục vụ Semantic Search cho sàn thương mại điện tử Việt Nam.
                 
                 Thông tin sản phẩm:
-                
                 %s
                 
-                NHIỆM VỤ
+                NHIỆM VỤ: Viết một đoạn văn mô tả ngữ nghĩa khoảng 150-200 từ để tạo vector embedding.
                 
-                Viết thành MỘT đoạn văn ngắn khoảng 60-100 từ để tạo embedding.
+                QUY TẮC BẮT BUỘC:
+                - Chỉ dùng tiếng Việt.
+                - Không bịa thêm thông số không có trong dữ liệu.
+                - Không lặp lại tên sản phẩm quá 2 lần.
+                - Không dùng các từ như: đỉnh cao, hoàn hảo, tuyệt vời, siêu, cực.
+                - Có thể suy luận hợp lý từ thông số (ví dụ: RAM 16GB → phù hợp đồ họa).
                 
-                YÊU CẦU
+                NỘI DUNG PHẢI BAO GỒM (theo thứ tự):
+                1. Tên sản phẩm, thương hiệu, danh mục.
+                2. Các cách gọi khác / tên thay thế phổ biến (ví dụ: laptop = máy tính xách tay = notebook).
+                3. Thông số kỹ thuật quan trọng.
+                4. Đối tượng sử dụng cụ thể (học sinh, dân văn phòng, game thủ, trẻ em...).
+                5. Mục đích và trường hợp sử dụng thực tế (học online, chơi game, đi làm, tặng quà...).
+                6. Các cụm từ người mua hay tìm kiếm (ví dụ: giá tốt, chính hãng, bền, nhẹ, pin lâu).
                 
-                - Chỉ sử dụng tiếng Việt.
-                - Không quảng cáo.
-                - Không dùng từ như: đỉnh cao, hoàn hảo, tuyệt vời...
-                - Không bịa thông tin.
-                - Có thể suy luận hợp lý từ thông số.
-                
-                Đoạn văn phải chứa:
-                
-                - Tên sản phẩm.
-                - Danh mục.
-                - Thương hiệu.
-                - Các thông số quan trọng.
-                - Đối tượng sử dụng.
-                - Mục đích sử dụng.
-                - Trường hợp sử dụng.
-                - Những đặc điểm nổi bật.
-                
-                Chỉ trả về đúng một đoạn văn.
+                Chỉ trả về đúng một đoạn văn liên tục, không có gạch đầu dòng.
                 """,
                 fullProductText != null ? fullProductText : "Không có thông tin");
 
@@ -88,71 +81,5 @@ public class AIEnrichmentService {
             log.error("Lỗi gọi Ollama API (Có thể bạn chưa bật Ollama): {}", e.getMessage());
             return null;
         }
-    }
-
-    public String rewriteUserQuery(String userQuery) {
-        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(5000);
-        factory.setReadTimeout(300000);
-        RestTemplate restTemplate = new RestTemplate(factory);
-        ObjectMapper mapper = new ObjectMapper();
-
-        String prompt = String.format("""
-                Bạn là AI phân tích ý định tìm kiếm.
-                
-                Câu tìm kiếm:
-                
-                %s
-                
-                NHIỆM VỤ
-                
-                Không trả lời câu hỏi.
-                
-                Viết lại thành một đoạn semantic query khoảng 30-50 từ.
-                
-                Bao gồm:
-                
-                - Danh mục sản phẩm
-                - Thương hiệu nếu có
-                - Mục đích sử dụng
-                - Các đặc điểm người dùng mong muốn
-                - Các từ đồng nghĩa nếu phù hợp
-                
-                Không giải thích.
-                Không quảng cáo.
-                Chỉ trả về một đoạn văn.
-                """, userQuery);
-
-        try {
-            String safePrompt = prompt.replace("\"", "\\\"").replace("\n", "\\n");
-
-            String requestBody = String.format("""
-                    {
-                        "model": "qwen2.5:3b",
-                        "prompt": "%s",
-                        "stream": false,
-                        "options": {
-                            "temperature": 0.3
-                        }
-                    }
-                    """, safePrompt);
-
-            HttpHeaders headers = new HttpHeaders();
-            headers.setContentType(MediaType.APPLICATION_JSON);
-            HttpEntity<String> request = new HttpEntity<>(requestBody, headers);
-
-            String response = restTemplate.postForObject(OLLAMA_URL, request, String.class);
-
-            if (response != null) {
-                JsonNode root = mapper.readTree(response);
-                String expandedQuery = root.path("response").asText().trim();
-                log.info("Original Query: '{}' -> Expanded Query: '{}'", userQuery, expandedQuery);
-                return expandedQuery;
-            }
-        } catch (Exception e) {
-            log.error("Lỗi khi mở rộng câu query bằng AI: {}", e.getMessage());
-            return userQuery;
-        }
-        return userQuery;
     }
 }

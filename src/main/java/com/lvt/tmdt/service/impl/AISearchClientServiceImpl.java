@@ -56,7 +56,7 @@ public class AISearchClientServiceImpl implements AISearchClientService {
     }
 
     @Override
-    public List<Integer> searchProductIds(String query, int limit) {
+    public List<Integer> searchProductIds(String query, int limit, double threshold) {
         try {
             String url = AI_SERVICE_URL + "/search";
 
@@ -66,6 +66,7 @@ public class AISearchClientServiceImpl implements AISearchClientService {
             Map<String, Object> body = new HashMap<>();
             body.put("query", query);
             body.put("limit", limit);
+            body.put("threshold", threshold);
 
             HttpEntity<Map<String, Object>> request = new HttpEntity<>(body, headers);
             Map<String, Object> response = restTemplate.postForObject(url, request, Map.class);

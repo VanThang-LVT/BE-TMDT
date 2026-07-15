@@ -76,11 +76,14 @@ public class AiModerationServiceImpl implements AiModerationService {
 
     private String buildPrompt(String fullText) {
         return "Bạn là một AI kiểm duyệt sản phẩm cho sàn thương mại điện tử.\n" +
-                "Nhiệm vụ: Đánh giá xem sản phẩm này có vi phạm chính sách không (vũ khí, ma túy, hàng giả, khiêu dâm, thông tin lừa đảo).\n"
-                +
+                "Nhiệm vụ: Đánh giá xem sản phẩm này có vi phạm chính sách không (vũ khí, ma túy, hàng giả, khiêu dâm, thông tin lừa đảo).\n" +
+                "QUY TẮC QUYẾT ĐỊNH (RẤT QUAN TRỌNG):\n" +
+                "1. Nếu sản phẩm hoàn toàn bình thường, an toàn và KHÔNG vi phạm chính sách -> Bắt buộc trả về \"APPROVE\".\n" +
+                "2. Nếu chắc chắn sản phẩm vi phạm chính sách -> Trả về \"REJECT\".\n" +
+                "3. Chỉ trả về \"PENDING\" nếu nội dung quá mập mờ, không thể xác định.\n\n" +
                 "Thông tin chi tiết sản phẩm: " + fullText + "\n\n" +
-                "Hãy trả về ĐÚNG MỘT JSON với định dạng sau, không có markdown hoặc ký tự thừa:\n" +
-                "{\"action\": \"APPROVE\", \"reason\": \"Lý do ngắn gọn\"} hoặc {\"action\": \"REJECT\", \"reason\": \"Lý do ngắn gọn\"} hoặc {\"action\": \"PENDING\", \"reason\": \"Lý do nếu không chắc chắn cần người duyệt\"}";
+                "Hãy trả về ĐÚNG MỘT định dạng JSON nguyên thủy (không có markdown ```json), ví dụ:\n" +
+                "{\"action\": \"APPROVE\", \"reason\": \"Sản phẩm hợp lệ, không vi phạm chính sách\"}";
     }
 
     private String callOllamaApi(String prompt) {
