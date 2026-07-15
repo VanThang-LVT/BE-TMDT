@@ -405,8 +405,6 @@ public class ProductServiceImpl implements ProductService {
             return true;
         if (!Objects.equals(product.getKeywords(), request.getKeywords()))
             return true;
-        if (!Objects.equals(product.getSpecifications(), request.getSpecifications()))
-            return true;
 
         if (product.getCategory() == null
                 || !Objects.equals(product.getCategory().getCategoryId(), request.getCategoryId()))
@@ -574,17 +572,24 @@ public class ProductServiceImpl implements ProductService {
         if (pr != null) {
             log.info("Câu tìm kiếm gốc của khách: {}", pr);
 
-            boolean useAIQueryExpansion = false;
+            long wordCount = pr.trim().split("\\s+").length;
+            boolean useAIQueryExpansion = wordCount > 3;
 
             String queryForVectorDB = pr;
             if (useAIQueryExpansion) {
-                queryForVectorDB = aiEnrichmentService.rewriteUserQuery(pr);
-                log.info("Đang tìm kiếm bằng AI Vector với câu đã mở rộng: {}", queryForVectorDB);
+                String expanded = aiEnrichmentService.rewriteUserQuery(pr);
+                if (expanded != null && !expanded.trim().isEmpty()) {
+                    queryForVectorDB = expanded;
+                    log.info("[Query Expansion] '{}' -> '{}'", pr, queryForVectorDB);
+                } else {
+                    log.warn("[Query Expansion] AI trả về rỗng, dùng lại query gốc: '{}'", pr);
+                }
             } else {
-                log.info("Đang tìm kiếm bằng AI Vector với câu gốc (Direct Search): {}", queryForVectorDB);
+                log.info("[Direct Search] Query ngắn ({} từ), bỏ qua expansion: '{}'", wordCount, pr);
             }
 
-            List<Integer> aiProductIds = aiSearchClientService.searchProductIds(queryForVectorDB, 20);
+            // Catalog ~70 s\u1ea3n ph\u1ea9m: limit 20 l\u00e0 \u0111\u1ee7, tr\u00e1nh tr\u1ea3 g\u1ea7n h\u1ebft DB
+            List<Integer> aiProductIds = aiSearchClientService.searchProductIds(queryForVectorDB, 20, 0.5);
 
             if (aiProductIds != null && !aiProductIds.isEmpty()) {
                 List<Product> dbProducts = productRepository.findAllById(aiProductIds);
@@ -730,11 +735,8 @@ public class ProductServiceImpl implements ProductService {
             }
         }
 
-        if (product.getSpecifications() != null && !product.getSpecifications().trim().isEmpty()) {
-            sb.append(product.getSpecifications()).append(". ");
-        } else {
-            sb.append(". ");
-        }
+
+        sb.append(". ");
         if (includeDescription && product.getDescription() != null) {
             String cleanDescription = product.getDescription().replaceAll("<[^>]*>", " ").replaceAll("\\s+", " ")
                     .trim();

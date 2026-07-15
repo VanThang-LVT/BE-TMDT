@@ -59,7 +59,6 @@ public class ProductMapper {
         
         res.setBrand(product.getBrand());
         res.setKeywords(product.getKeywords());
-        res.setSpecifications(product.getSpecifications());
         
         if (product.getImages() != null && !product.getImages().isEmpty()) {
             java.util.Set<Integer> variantImageIds = new java.util.HashSet<>();
@@ -138,7 +137,6 @@ public class ProductMapper {
                 .stockQuantity(request.getStockQuantity())
                 .brand(request.getBrand())
                 .keywords(request.getKeywords())
-                .specifications(request.getSpecifications())
                 .status(ProductStatus.PENDING) // Always PENDING when newly created
                 .images(new ArrayList<>())
                 .variants(new ArrayList<>())
@@ -157,7 +155,6 @@ public class ProductMapper {
         product.setStockQuantity(request.getStockQuantity());
         product.setBrand(request.getBrand());
         product.setKeywords(request.getKeywords());
-        product.setSpecifications(request.getSpecifications());
     }
     
     public ProductImage mapToProductImage(MultipartFile file, Product product, boolean isMain) {

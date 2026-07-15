@@ -56,7 +56,7 @@ public class AISearchClientServiceImpl implements AISearchClientService {
     }
 
     @Override
-    public List<Integer> searchProductIds(String query, int limit) {
+    public List<Integer> searchProductIds(String query, int limit, double threshold) {
         try {
             String url = AI_SERVICE_URL + "/search";
 
@@ -66,12 +66,24 @@ public class AISearchClientServiceImpl implements AISearchClientService {
             Map<String, Object> body = new HashMap<>();
             body.put("query", query);
             body.put("limit", limit);
+            body.put("threshold", threshold); // Cosine distance: < threshold mới giữ lại
 
             HttpEntity<Map<String, Object>> request = new HttpEntity<>(body, headers);
             Map<String, Object> response = restTemplate.postForObject(url, request, Map.class);
 
             if (response != null && response.containsKey("results")) {
                 List<Map<String, Object>> results = (List<Map<String, Object>>) response.get("results");
+
+                if (!results.isEmpty()) {
+                    double bestDist  = ((Number) results.get(0).get("distance")).doubleValue();
+                    double worstDist = ((Number) results.get(results.size() - 1).get("distance")).doubleValue();
+                    log.info("AI Search: {} kết quả (distance tốt nhất={}, xấu nhất={}, threshold={})",
+                            results.size(), String.format("%.3f", bestDist),
+                            String.format("%.3f", worstDist), threshold);
+                } else {
+                    log.info("AI Search: 0 kết quả với threshold={}", threshold);
+                }
+
                 return results.stream()
                         .map(r -> ((Number) r.get("product_id")).intValue())
                         .collect(Collectors.toList());
