@@ -14,6 +14,7 @@ import com.lvt.tmdt.repository.ProductRepository;
 import com.lvt.tmdt.repository.ReviewRepository;
 import com.lvt.tmdt.service.intf.ShopService;
 import com.lvt.tmdt.service.intf.NotificationService;
+import com.lvt.tmdt.service.intf.EmailService;
 import com.lvt.tmdt.mapper.ShopMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -25,6 +26,8 @@ import org.springframework.data.domain.Sort;
 
 import java.util.List;
 import java.util.stream.Collectors;
+
+import static java.util.concurrent.CompletableFuture.runAsync;
 
 @Service
 public class ShopServiceImpl implements ShopService {
@@ -40,6 +43,9 @@ public class ShopServiceImpl implements ShopService {
 
     @Autowired
     private NotificationService notificationService;
+    
+    @Autowired
+    private EmailService emailService;
 
     @Autowired
     private ShopMapper shopMapper;
@@ -194,9 +200,33 @@ public class ShopServiceImpl implements ShopService {
                 owner.getRoles().add(sellerRole);
                 userRepository.save(owner);
             }
-        }
+        } else if (newStatus == ShopStatus.LOCKED) {
+            Role sellerRole = roleRepository.findByRoleName("SELLER")
+                    .orElseThrow(() -> new RuntimeException("Lỗi: Không tìm thấy vai trò SELLER."));
+            User owner = shop.getUser();
+            if (owner.getRoles().contains(sellerRole)) {
+                owner.getRoles().remove(sellerRole);
+                userRepository.save(owner);
+            }
+            
+            String subject = "Cảnh báo: Gian hàng của bạn đã bị đình chỉ hoạt động";
+            String content = "Kính gửi " + shop.getUser().getFullName() + ",\n\n"
+                    + "Gian hàng '" + shop.getShopName() + "' của bạn đã bị đình chỉ hoạt động do vi phạm nghiêm trọng chính sách của sàn thương mại điện tử.\n"
+                    + "Toàn bộ sản phẩm của bạn đã bị ẩn khỏi hệ thống.\n\n"
+                    + "Vui lòng liên hệ với Ban Quản Trị để biết thêm chi tiết và giải quyết.\n"
+                    + "Trân trọng.";
+            
+            notificationService.createNotification(shop.getUser(), subject, content);
 
-        shop = shopRepository.save(shop);
-        return shopMapper.mapToResponse(shop);
+            runAsync(() -> {
+                try {
+                    emailService.sendEmail(shop.getUser().getEmail(), subject, content);
+                } catch (Exception e) {
+                    System.out.println("Lỗi khi gửi email cảnh cáo đình chỉ shop: " + e.getMessage());
+                }
+            });
+        }
+        Shop savedShop = shopRepository.save(shop);
+        return shopMapper.mapToResponse(savedShop);
     }
 }

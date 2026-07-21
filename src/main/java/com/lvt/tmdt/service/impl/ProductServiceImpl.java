@@ -563,10 +563,10 @@ public class ProductServiceImpl implements ProductService {
     }
 
     @Override
-    public List<ProductResponse> getAllActiveProducts(String keyword, String prompt, Short categoryId, Integer shopId) {
+    public Page<ProductResponse> getAllActiveProducts(String keyword, String prompt, Short categoryId, Integer shopId, int page, int size) {
         String kw = (keyword != null && !keyword.trim().isEmpty()) ? keyword.trim() : null;
         String pr = (prompt != null && !prompt.trim().isEmpty()) ? prompt.trim() : null;
-        List<Product> products = new ArrayList<>();
+        Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
 
         List<Short> categoryIds = null;
         if (categoryId != null) {
@@ -590,12 +590,15 @@ public class ProductServiceImpl implements ProductService {
             }
         }
 
+        Page<Product> productPage;
+
         if (pr != null) {
             log.info("Câu tìm kiếm gốc của khách: {}", pr);
             String queryForVectorDB = pr;
             log.info("Đang tìm kiếm bằng AI Vector với câu gốc (Direct Search): {}", queryForVectorDB);
 
             List<Integer> aiProductIds = aiSearchClientService.searchProductIds(queryForVectorDB, 20, 2.0);
+            List<Product> products = new ArrayList<>();
 
             if (aiProductIds != null && !aiProductIds.isEmpty()) {
                 List<Product> dbProducts = productRepository.findAllById(aiProductIds);
@@ -610,21 +613,26 @@ public class ProductServiceImpl implements ProductService {
                     }
                 }
             }
+
+            int start = (int) pageable.getOffset();
+            int end = Math.min((start + pageable.getPageSize()), products.size());
+            List<Product> pageContent = (start <= products.size()) ? products.subList(start, end) : Collections.emptyList();
+            productPage = new org.springframework.data.domain.PageImpl<>(pageContent, pageable, products.size());
         } else if (kw != null) {
             if (categoryIds != null) {
-                products = productRepository.searchActiveProductsByCategoryIds(kw, categoryIds, shopId);
+                productPage = productRepository.searchActiveProductsByCategoryIds(kw, categoryIds, shopId, pageable);
             } else {
-                products = productRepository.searchAllActiveProducts(kw, shopId);
+                productPage = productRepository.searchAllActiveProducts(kw, shopId, pageable);
             }
         } else {
             if (categoryIds != null) {
-                products = productRepository.searchActiveProductsByCategoryIds(null, categoryIds, shopId);
+                productPage = productRepository.searchActiveProductsByCategoryIds(null, categoryIds, shopId, pageable);
             } else {
-                products = productRepository.searchAllActiveProducts(null, shopId);
+                productPage = productRepository.searchAllActiveProducts(null, shopId, pageable);
             }
         }
 
-        return products.stream().map(productMapper::mapToResponse).collect(Collectors.toList());
+        return productPage.map(productMapper::mapToResponse);
     }
 
     @Override

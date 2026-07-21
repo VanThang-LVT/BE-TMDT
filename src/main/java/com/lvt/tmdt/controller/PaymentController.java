@@ -46,6 +46,24 @@ public class PaymentController {
                                            @RequestParam("amount") long amount,
                                            @RequestParam("orderId") String orderId) throws UnsupportedEncodingException {
 
+        Order order = orderRepository.findById(Long.parseLong(orderId)).orElse(null);
+        if (order == null || order.getOrderStatus() != OrderStatus.PENDING) {
+            Map<String, String> response = new HashMap<>();
+            response.put("code", "01");
+            response.put("message", "Đơn hàng không tồn tại hoặc đã bị hệ thống hủy do quá hạn thanh toán");
+            return ResponseEntity.badRequest().body(response);
+        }
+
+        long timeElapsed = java.time.Duration.between(order.getCreatedAt(), java.time.LocalDateTime.now()).toMinutes();
+        int remainingMinutes = (int) (15 - timeElapsed);
+
+        if (remainingMinutes <= 0) {
+            Map<String, String> response = new HashMap<>();
+            response.put("code", "02");
+            response.put("message", "Đơn hàng đã hết thời gian chờ thanh toán (15 phút)");
+            return ResponseEntity.badRequest().body(response);
+        }
+
         long vnpAmount = amount * 100L;
 
         Map<String, String> vnp_Params = new HashMap<>();
@@ -66,7 +84,7 @@ public class PaymentController {
         String vnp_CreateDate = formatter.format(cld.getTime());
         vnp_Params.put("vnp_CreateDate", vnp_CreateDate);
 
-        cld.add(Calendar.MINUTE, 15);
+        cld.add(Calendar.MINUTE, remainingMinutes);
         String vnp_ExpireDate = formatter.format(cld.getTime());
         vnp_Params.put("vnp_ExpireDate", vnp_ExpireDate);
 

@@ -10,6 +10,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.access.prepost.PreAuthorize;
 import com.lvt.tmdt.sercurity.CustomUserDetails;
 import com.lvt.tmdt.dto.ApiResponse;
+import org.springframework.data.domain.Page;
 import java.util.List;
 
 @RestController
@@ -20,13 +21,15 @@ public class PublicProductController {
     private ProductService productService;
 
     @GetMapping
-    public ResponseEntity<List<ProductResponse>> getActiveProducts(
+    public ResponseEntity<ApiResponse<Page<ProductResponse>>> getActiveProducts(
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String prompt,
             @RequestParam(required = false) Short categoryId,
-            @RequestParam(required = false) Integer shopId) {
-        List<ProductResponse> responses = productService.getAllActiveProducts(keyword, prompt, categoryId, shopId);
-        return ResponseEntity.ok(responses);
+            @RequestParam(required = false) Integer shopId,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size) {
+        Page<ProductResponse> responses = productService.getAllActiveProducts(keyword, prompt, categoryId, shopId, page, size);
+        return ResponseEntity.ok(ApiResponse.success("Lấy danh sách sản phẩm thành công", responses));
     }
 
     @GetMapping("/{productId}")

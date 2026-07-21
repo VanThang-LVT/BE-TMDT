@@ -49,7 +49,7 @@ public interface ProductRepository extends JpaRepository<Product, Integer> {
             "OR LOWER(p.brand) LIKE LOWER(CONCAT('%', :keyword, '%')) " +
             "OR LOWER(p.keywords) LIKE LOWER(CONCAT('%', :keyword, '%')) " +
             "OR LOWER(p.category.categoryName) LIKE LOWER(CONCAT('%', :keyword, '%')))")
-    List<Product> searchActiveProductsByCategoryIds(@Param("keyword") String keyword, @Param("categoryIds") List<Short> categoryIds, @Param("shopId") Integer shopId);
+    Page<Product> searchActiveProductsByCategoryIds(@Param("keyword") String keyword, @Param("categoryIds") List<Short> categoryIds, @Param("shopId") Integer shopId, Pageable pageable);
 
     @Query("SELECT p " +
             "FROM Product p " +
@@ -59,7 +59,7 @@ public interface ProductRepository extends JpaRepository<Product, Integer> {
             "OR LOWER(p.brand) LIKE LOWER(CONCAT('%', :keyword, '%')) " +
             "OR LOWER(p.keywords) LIKE LOWER(CONCAT('%', :keyword, '%')) " +
             "OR LOWER(p.category.categoryName) LIKE LOWER(CONCAT('%', :keyword, '%')))")
-    List<Product> searchAllActiveProducts(@Param("keyword") String keyword, @Param("shopId") Integer shopId);
+    Page<Product> searchAllActiveProducts(@Param("keyword") String keyword, @Param("shopId") Integer shopId, Pageable pageable);
 
     @Query("SELECT p FROM Product p WHERE p.productId >= :fromProductId")
     List<Product> findFromProductId(@Param("fromProductId") Integer fromProductId);

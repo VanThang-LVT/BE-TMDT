@@ -28,6 +28,9 @@ public class ShopOrderResponse {
     private String receiverName;
     private String receiverPhone;
     private String shippingAddress;
+    private String customerName;
+    private String customerPhone;
+    private String customerEmail;
     private String cancelReason;
     private String paymentMethod;
     private BigDecimal voucherDiscount;
