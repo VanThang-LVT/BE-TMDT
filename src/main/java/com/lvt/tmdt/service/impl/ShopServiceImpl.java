@@ -7,6 +7,7 @@ import com.lvt.tmdt.entity.Role;
 import com.lvt.tmdt.entity.Shop;
 import com.lvt.tmdt.entity.User;
 import com.lvt.tmdt.enums.ShopStatus;
+import com.lvt.tmdt.enums.UserStatus;
 import com.lvt.tmdt.repository.RoleRepository;
 import com.lvt.tmdt.repository.ShopRepository;
 import com.lvt.tmdt.repository.UserRepository;
@@ -196,18 +197,15 @@ public class ShopServiceImpl implements ShopService {
             Role sellerRole = roleRepository.findByRoleName("SELLER")
                     .orElseThrow(() -> new RuntimeException("Lỗi: Không tìm thấy vai trò SELLER."));
             User owner = shop.getUser();
+            owner.setStatus(UserStatus.ACTIVE);
             if (!owner.getRoles().contains(sellerRole)) {
                 owner.getRoles().add(sellerRole);
-                userRepository.save(owner);
             }
+            userRepository.save(owner);
         } else if (newStatus == ShopStatus.LOCKED) {
-            Role sellerRole = roleRepository.findByRoleName("SELLER")
-                    .orElseThrow(() -> new RuntimeException("Lỗi: Không tìm thấy vai trò SELLER."));
             User owner = shop.getUser();
-            if (owner.getRoles().contains(sellerRole)) {
-                owner.getRoles().remove(sellerRole);
-                userRepository.save(owner);
-            }
+            owner.setStatus(UserStatus.LOCKED);
+            userRepository.save(owner);
             
             String subject = "Cảnh báo: Gian hàng của bạn đã bị đình chỉ hoạt động";
             String content = "Kính gửi " + shop.getUser().getFullName() + ",\n\n"

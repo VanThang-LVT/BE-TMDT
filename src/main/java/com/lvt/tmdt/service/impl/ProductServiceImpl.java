@@ -614,10 +614,19 @@ public class ProductServiceImpl implements ProductService {
                 }
             }
 
-            int start = (int) pageable.getOffset();
-            int end = Math.min((start + pageable.getPageSize()), products.size());
-            List<Product> pageContent = (start <= products.size()) ? products.subList(start, end) : Collections.emptyList();
-            productPage = new org.springframework.data.domain.PageImpl<>(pageContent, pageable, products.size());
+            if (products.isEmpty()) {
+                log.info("AI Service gặp sự cố hoặc không có kết quả. Tự động Fallback sang tìm kiếm SQL truyền thống: {}", pr);
+                if (categoryIds != null) {
+                    productPage = productRepository.searchActiveProductsByCategoryIds(pr, categoryIds, shopId, pageable);
+                } else {
+                    productPage = productRepository.searchAllActiveProducts(pr, shopId, pageable);
+                }
+            } else {
+                int start = (int) pageable.getOffset();
+                int end = Math.min((start + pageable.getPageSize()), products.size());
+                List<Product> pageContent = (start <= products.size()) ? products.subList(start, end) : Collections.emptyList();
+                productPage = new org.springframework.data.domain.PageImpl<>(pageContent, pageable, products.size());
+            }
         } else if (kw != null) {
             if (categoryIds != null) {
                 productPage = productRepository.searchActiveProductsByCategoryIds(kw, categoryIds, shopId, pageable);

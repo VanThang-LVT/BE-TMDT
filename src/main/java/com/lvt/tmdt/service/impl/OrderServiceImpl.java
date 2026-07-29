@@ -374,6 +374,21 @@ public class OrderServiceImpl implements OrderService {
             shopOrder.setCancelReason(cancelReason);
         }
         ShopOrder saved = shopOrderRepository.save(shopOrder);
+
+        Order parentOrder = saved.getOrder();
+        boolean allFinished = parentOrder.getShopOrders().stream()
+                .allMatch(so -> so.getStatus() == ShopOrderStatus.COMPLETED || so.getStatus() == ShopOrderStatus.CANCELLED);
+
+        if (allFinished) {
+            boolean hasCompleted = parentOrder.getShopOrders().stream()
+                    .anyMatch(so -> so.getStatus() == ShopOrderStatus.COMPLETED);
+            if (hasCompleted) {
+                parentOrder.setOrderStatus(OrderStatus.COMPLETED);
+            } else {
+                parentOrder.setOrderStatus(OrderStatus.CANCELLED);
+            }
+            orderRepository.save(parentOrder);
+        }
         
         boolean refundSuccess = true;
         if (status == ShopOrderStatus.CANCELLED) {

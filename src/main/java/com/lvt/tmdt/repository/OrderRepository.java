@@ -28,6 +28,8 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             "WHERE oi.product.productId = :productId AND o.orderStatus <> 'CANCELLED'")
     Integer getTotalSalesByProductId(@Param("productId") Integer productId);
 
-    @Query("SELECT COALESCE(SUM(o.discountAmount), 0) FROM Order o WHERE o.orderStatus = 'COMPLETED' AND o.createdAt >= :start AND o.createdAt <= :end")
+    @Query("SELECT COALESCE(SUM(o.discountAmount), 0) FROM Order o " +
+           "WHERE (o.orderStatus = 'COMPLETED' OR EXISTS (SELECT 1 FROM ShopOrder so WHERE so.order = o AND so.status = 'COMPLETED')) " +
+           "AND o.createdAt >= :start AND o.createdAt <= :end")
     BigDecimal getTotalVoucherDiscountSponsored(@Param("start") LocalDateTime start, @Param("end") LocalDateTime end);
 }

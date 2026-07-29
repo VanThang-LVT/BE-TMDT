@@ -142,6 +142,16 @@ public class ReviewServiceImpl implements ReviewService {
         Review review = reviewRepository.findById(reviewId)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đánh giá"));
 
+        if (request.getReplyContent() == null || request.getReplyContent().trim().isEmpty()) {
+            throw new IllegalArgumentException("Nội dung phản hồi không được để trống");
+        }
+        if (request.getReplyContent().trim().length() < 5) {
+            throw new IllegalArgumentException("Nội dung phản hồi quá ngắn, tối thiểu phải 5 ký tự");
+        }
+        if (request.getReplyContent().trim().length() > 500) {
+            throw new IllegalArgumentException("Nội dung phản hồi không được vượt quá 500 ký tự");
+        }
+
         if (!review.getProduct().getShop().getUser().getUserId().equals(sellerId)) {
             throw new IllegalArgumentException("Bạn không có quyền phản hồi đánh giá này");
         }
