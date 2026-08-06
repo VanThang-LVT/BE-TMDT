@@ -54,14 +54,14 @@ public interface ShopOrderRepository extends JpaRepository<ShopOrder, Long> {
 
     @Query("SELECT so.shop.shopId, so.shop.shopName, COUNT(so), " +
            "SUM(CASE WHEN so.status = 'COMPLETED' THEN 1 ELSE 0 END), " +
-           "COALESCE(SUM(so.subtotalAmount), 0), " +
-           "COALESCE(SUM(so.commissionAmount), 0), " +
-           "COALESCE(SUM(so.sellerAmount), 0), " +
+           "COALESCE(SUM(CASE WHEN so.status = 'COMPLETED' THEN so.subtotalAmount ELSE 0 END), 0), " +
+           "COALESCE(SUM(CASE WHEN so.status = 'COMPLETED' THEN so.commissionAmount ELSE 0 END), 0), " +
+           "COALESCE(SUM(CASE WHEN so.status = 'COMPLETED' THEN so.sellerAmount ELSE 0 END), 0), " +
            "COALESCE(SUM(CASE WHEN so.status NOT IN ('COMPLETED', 'CANCELLED', 'UNPAID') THEN so.sellerAmount ELSE 0 END), 0) " +
            "FROM ShopOrder so WHERE so.status != 'UNPAID' " +
            "AND so.createdAt >= :start AND so.createdAt <= :end " +
            "GROUP BY so.shop.shopId, so.shop.shopName " +
-           "ORDER BY SUM(so.subtotalAmount) DESC")
+           "ORDER BY SUM(CASE WHEN so.status = 'COMPLETED' THEN so.subtotalAmount ELSE 0 END) DESC")
     List<Object[]> getAdminReconciliationByShop(@Param("start") LocalDateTime start, @Param("end") LocalDateTime end);
 
     @Query(value = "SELECT WEEKDAY(created_at) as wd, COUNT(*), " +

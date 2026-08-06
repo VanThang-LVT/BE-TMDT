@@ -597,7 +597,7 @@ public class ProductServiceImpl implements ProductService {
             String queryForVectorDB = pr;
             log.info("Đang tìm kiếm bằng AI Vector với câu gốc (Direct Search): {}", queryForVectorDB);
 
-            List<Integer> aiProductIds = aiSearchClientService.searchProductIds(queryForVectorDB, 20, 2.0);
+            List<Integer> aiProductIds = aiSearchClientService.searchProductIds(queryForVectorDB, 10, 1.0);
             List<Product> products = new ArrayList<>();
 
             if (aiProductIds != null && !aiProductIds.isEmpty()) {
