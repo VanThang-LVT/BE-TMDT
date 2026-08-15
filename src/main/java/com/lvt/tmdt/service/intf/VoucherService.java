@@ -16,9 +16,10 @@ public interface VoucherService {
     VoucherResponse create(Integer adminId, VoucherRequest request);
     VoucherResponse update(Integer adminId, Integer voucherId, VoucherRequest request);
     void delete(Integer voucherId);
-    Optional<Voucher> findBestVoucher(BigDecimal orderAmount);
+    Optional<Voucher> findBestVoucher(BigDecimal orderAmount, Integer userId);
     BigDecimal calculateDiscount(Voucher voucher, BigDecimal orderAmount);
-    VoucherResponse previewBestVoucher(BigDecimal orderAmount);
-    List<VoucherResponse> getAvailableVouchers(BigDecimal orderAmount);
+    VoucherResponse previewBestVoucher(BigDecimal orderAmount, Integer userId);
+    List<VoucherResponse> getAvailableVouchers(BigDecimal orderAmount, Integer userId);
+    List<VoucherResponse> getUsedVouchers(Integer userId);
 
 }

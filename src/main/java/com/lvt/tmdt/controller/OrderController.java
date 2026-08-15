@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.bind.annotation.PathVariable;
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/orders")
@@ -46,6 +47,21 @@ public class OrderController {
             @PathVariable Long shopOrderId) {
         ShopOrderResponse response = orderService.completeShopOrder(userDetails.getUserId(), shopOrderId);
         return ResponseEntity.ok(ApiResponse.success("Xác nhận đã nhận hàng thành công", response));
+    }
+
+    @PostMapping("/shop-orders/{shopOrderId}/cancel")
+    public ResponseEntity<ApiResponse<ShopOrderResponse>> cancelCustomerShopOrder(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @PathVariable Long shopOrderId,
+            @RequestBody(required = false) Map<String, String> payload) {
+        String cancelReason = (payload != null && payload.containsKey("cancelReason")) 
+                ? payload.get("cancelReason") 
+                : null;
+        ShopOrderResponse response = orderService.cancelCustomerShopOrder(userDetails.getUserId(), shopOrderId, cancelReason);
+        if (response.getWarningMessage() != null) {
+            return ResponseEntity.ok(ApiResponse.success(response.getWarningMessage(), response));
+        }
+        return ResponseEntity.ok(ApiResponse.success("Hủy đơn hàng thành công", response));
     }
 
 }

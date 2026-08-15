@@ -84,4 +84,13 @@ public class ProductController {
             return ResponseEntity.badRequest().body("{\"message\": \"" + e.getMessage() + "\"}");
         }
     }
+
+    @GetMapping("/top-selling")
+    @PreAuthorize("hasRole('SELLER')")
+    public ResponseEntity<List<ProductResponse>> getMyTopSellingProducts(
+            @RequestParam(defaultValue = "5") int limit,
+            @AuthenticationPrincipal CustomUserDetails userDetails) {
+        List<ProductResponse> responses = productService.getTopSellingProductsBySeller(userDetails.getUserId(), limit);
+        return ResponseEntity.ok(responses);
+    }
 }

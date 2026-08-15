@@ -4,10 +4,7 @@ import com.lvt.tmdt.dto.request.ProductRequest;
 import com.lvt.tmdt.dto.response.ProductResponse;
 import com.lvt.tmdt.enums.ShopStatus;
 import com.lvt.tmdt.service.intf.AiModerationService;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
+import org.springframework.data.domain.*;
 import com.lvt.tmdt.entity.Category;
 import com.lvt.tmdt.entity.CategoryAttribute;
 import com.lvt.tmdt.entity.Product;
@@ -34,6 +31,8 @@ import com.lvt.tmdt.entity.UserProductView;
 import com.lvt.tmdt.service.intf.ProductService;
 import com.lvt.tmdt.service.intf.NotificationService;
 import com.lvt.tmdt.service.intf.AISearchClientService;
+import com.lvt.tmdt.event.ProductStockChangedEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import com.lvt.tmdt.mapper.ProductMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -57,6 +56,9 @@ import static java.util.concurrent.CompletableFuture.runAsync;
 public class ProductServiceImpl implements ProductService {
 
     private static final Executor AI_EXECUTOR = Executors.newFixedThreadPool(2);
+
+    @Autowired
+    private ApplicationEventPublisher eventPublisher;
 
     @Autowired
     private ProductRepository productRepository;
@@ -450,11 +452,13 @@ public class ProductServiceImpl implements ProductService {
                     .findFirst()
                     .orElseThrow(() -> new RuntimeException("Không tìm thấy biến thể"));
             variant.setStockQuantity(stockQuantity);
+            productRepository.save(product);
+            eventPublisher.publishEvent(new ProductStockChangedEvent(this, product, variant, stockQuantity));
         } else {
             product.setStockQuantity(stockQuantity);
+            productRepository.save(product);
+            eventPublisher.publishEvent(new ProductStockChangedEvent(this, product, null, stockQuantity));
         }
-
-        productRepository.save(product);
     }
 
     @Override
@@ -564,8 +568,8 @@ public class ProductServiceImpl implements ProductService {
 
     @Override
     public Page<ProductResponse> getAllActiveProducts(String keyword, String prompt, Short categoryId, Integer shopId, int page, int size) {
-        String kw = (keyword != null && !keyword.trim().isEmpty()) ? keyword.trim() : null;
-        String pr = (prompt != null && !prompt.trim().isEmpty()) ? prompt.trim() : null;
+        String searchQuery = (prompt != null && !prompt.trim().isEmpty()) ? prompt.trim()
+                           : (keyword != null && !keyword.trim().isEmpty()) ? keyword.trim() : null;
         Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
 
         List<Short> categoryIds = null;
@@ -589,49 +593,15 @@ public class ProductServiceImpl implements ProductService {
                 }
             }
         }
-
         Page<Product> productPage;
 
-        if (pr != null) {
-            log.info("Câu tìm kiếm gốc của khách: {}", pr);
-            String queryForVectorDB = pr;
-            log.info("Đang tìm kiếm bằng AI Vector với câu gốc (Direct Search): {}", queryForVectorDB);
-
-            List<Integer> aiProductIds = aiSearchClientService.searchProductIds(queryForVectorDB, 10, 1.0);
-            List<Product> products = new ArrayList<>();
-
-            if (aiProductIds != null && !aiProductIds.isEmpty()) {
-                List<Product> dbProducts = productRepository.findAllById(aiProductIds);
-                Map<Integer, Product> productMap = dbProducts.stream()
-                        .collect(Collectors.toMap(Product::getProductId, p -> p));
-
-                for (Integer id : aiProductIds) {
-                    Product p = productMap.get(id);
-                    if (p != null && p.getStatus() == ProductStatus.ACTIVE
-                            && p.getShop().getStatus() == ShopStatus.ACTIVE) {
-                        products.add(p);
-                    }
-                }
-            }
-
-            if (products.isEmpty()) {
-                log.info("AI Service gặp sự cố hoặc không có kết quả. Tự động Fallback sang tìm kiếm SQL truyền thống: {}", pr);
-                if (categoryIds != null) {
-                    productPage = productRepository.searchActiveProductsByCategoryIds(pr, categoryIds, shopId, pageable);
-                } else {
-                    productPage = productRepository.searchAllActiveProducts(pr, shopId, pageable);
-                }
+        //Tìm kiếm
+        if (searchQuery != null) {
+            int wordCount = searchQuery.trim().split("\\s+").length;
+            if (wordCount > 4) {
+                productPage = performAIVectorSearch(searchQuery, pageable);
             } else {
-                int start = (int) pageable.getOffset();
-                int end = Math.min((start + pageable.getPageSize()), products.size());
-                List<Product> pageContent = (start <= products.size()) ? products.subList(start, end) : Collections.emptyList();
-                productPage = new org.springframework.data.domain.PageImpl<>(pageContent, pageable, products.size());
-            }
-        } else if (kw != null) {
-            if (categoryIds != null) {
-                productPage = productRepository.searchActiveProductsByCategoryIds(kw, categoryIds, shopId, pageable);
-            } else {
-                productPage = productRepository.searchAllActiveProducts(kw, shopId, pageable);
+                productPage = executeSQLSearch(searchQuery, categoryIds, shopId, pageable);
             }
         } else {
             if (categoryIds != null) {
@@ -640,8 +610,44 @@ public class ProductServiceImpl implements ProductService {
                 productPage = productRepository.searchAllActiveProducts(null, shopId, pageable);
             }
         }
-
         return productPage.map(productMapper::mapToResponse);
+    }
+
+    private Page<Product> performAIVectorSearch(String query, Pageable pageable) {
+        try {
+            List<Integer> aiProductIds = aiSearchClientService.searchProductIds(query, 10, 1.0);
+            if (aiProductIds != null && !aiProductIds.isEmpty()) {
+                List<Product> dbProducts = productRepository.findAllById(aiProductIds);
+                Map<Integer, Product> productMap = dbProducts.stream()
+                        .collect(Collectors.toMap(Product::getProductId, p -> p));
+
+                List<Product> products = new ArrayList<>();
+                for (Integer id : aiProductIds) {
+                    Product p = productMap.get(id);
+                    if (p != null && p.getStatus() == ProductStatus.ACTIVE
+                            && p.getShop().getStatus() == ShopStatus.ACTIVE) {
+                        products.add(p);
+                    }
+                }
+                if (!products.isEmpty()) {
+                    int start = (int) pageable.getOffset();
+                    int end = Math.min((start + pageable.getPageSize()), products.size());
+                    List<Product> pageContent = (start <= products.size()) ? products.subList(start, end) : Collections.emptyList();
+                    return new PageImpl<>(pageContent, pageable, products.size());
+                }
+            }
+        } catch (Exception e) {
+            log.error("Lỗi khi tìm kiếm AI Vector Search: {}", e.getMessage());
+        }
+        return new PageImpl<>(Collections.emptyList(), pageable, 0);
+    }
+
+    private Page<Product> executeSQLSearch(String query, List<Short> categoryIds, Integer shopId, Pageable pageable) {
+        if (categoryIds != null) {
+            return productRepository.searchActiveProductsByCategoryIds(query, categoryIds, shopId, pageable);
+        } else {
+            return productRepository.searchAllActiveProducts(query, shopId, pageable);
+        }
     }
 
     @Override
@@ -805,6 +811,26 @@ public class ProductServiceImpl implements ProductService {
     public List<ProductResponse> getTopSellingProducts(int limit) {
         Pageable pageable = PageRequest.of(0, limit);
         Page<Product> products = productRepository.findTopSellingProducts(ProductStatus.ACTIVE, pageable);
+        return products.stream()
+                .map(productMapper::mapToResponse)
+                .collect(Collectors.toList());
+    }
+
+    @Override
+    public List<ProductResponse> getTopSellingProductsByShop(Integer shopId, int limit) {
+        Pageable pageable = PageRequest.of(0, limit);
+        Page<Product> products = productRepository.findTopSellingProductsByShop(shopId, ProductStatus.ACTIVE, pageable);
+        return products.stream()
+                .map(productMapper::mapToResponse)
+                .collect(Collectors.toList());
+    }
+
+    @Override
+    public List<ProductResponse> getTopSellingProductsBySeller(Integer userId, int limit) {
+        Shop shop = shopRepository.findByUser_UserId(userId)
+                .orElseThrow(() -> new RuntimeException("Shop không tồn tại"));
+        Pageable pageable = PageRequest.of(0, limit);
+        Page<Product> products = productRepository.findTopSellingProductsBySeller(shop.getShopId(), pageable);
         return products.stream()
                 .map(productMapper::mapToResponse)
                 .collect(Collectors.toList());

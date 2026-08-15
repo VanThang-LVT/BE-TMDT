@@ -83,9 +83,12 @@ public class PublicProductController {
 
     @GetMapping("/top-selling")
     public ResponseEntity<ApiResponse<List<ProductResponse>>> getTopSellingProducts(
+            @RequestParam(required = false) Integer shopId,
             @RequestParam(defaultValue = "10") int limit) {
         try {
-            List<ProductResponse> products = productService.getTopSellingProducts(limit);
+            List<ProductResponse> products = (shopId != null) 
+                    ? productService.getTopSellingProductsByShop(shopId, limit) 
+                    : productService.getTopSellingProducts(limit);
             return ResponseEntity.ok(ApiResponse.<List<ProductResponse>>builder()
                     .success(true)
                     .message("Lấy danh sách sản phẩm bán chạy thành công")

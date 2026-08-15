@@ -83,15 +83,27 @@ public class VoucherController {
 
     @GetMapping("/api/vouchers/preview")
     public ResponseEntity<ApiResponse<VoucherResponse>> previewBestVoucher(
-            @RequestParam BigDecimal orderAmount) {
-        VoucherResponse response = voucherService.previewBestVoucher(orderAmount);
+            @RequestParam BigDecimal orderAmount,
+            @AuthenticationPrincipal CustomUserDetails userDetails) {
+        Integer userId = userDetails != null ? userDetails.getUserId() : null;
+        VoucherResponse response = voucherService.previewBestVoucher(orderAmount, userId);
         return ResponseEntity.ok(ApiResponse.success("Lấy voucher tốt nhất thành công", response));
     }
 
     @GetMapping("/api/vouchers/available")
     public ResponseEntity<ApiResponse<List<VoucherResponse>>> getAvailableVouchers(
-            @RequestParam BigDecimal orderAmount) {
-        List<VoucherResponse> response = voucherService.getAvailableVouchers(orderAmount);
+            @RequestParam BigDecimal orderAmount,
+            @AuthenticationPrincipal CustomUserDetails userDetails) {
+        Integer userId = userDetails != null ? userDetails.getUserId() : null;
+        List<VoucherResponse> response = voucherService.getAvailableVouchers(orderAmount, userId);
         return ResponseEntity.ok(ApiResponse.success("Lấy danh sách voucher hợp lệ thành công", response));
+    }
+
+    @GetMapping("/api/vouchers/used")
+    public ResponseEntity<ApiResponse<List<VoucherResponse>>> getUsedVouchers(
+            @AuthenticationPrincipal CustomUserDetails userDetails) {
+        Integer userId = userDetails != null ? userDetails.getUserId() : null;
+        List<VoucherResponse> response = voucherService.getUsedVouchers(userId);
+        return ResponseEntity.ok(ApiResponse.success("Lấy danh sách voucher đã sử dụng thành công", response));
     }
 }

@@ -72,4 +72,22 @@ public interface ProductRepository extends JpaRepository<Product, Integer> {
            "GROUP BY p " +
            "ORDER BY COALESCE(SUM(CASE WHEN o.orderStatus <> 'CANCELLED' THEN oi.quantity ELSE 0 END), 0) DESC")
     Page<Product> findTopSellingProducts(@Param("status") ProductStatus status, Pageable pageable);
+
+    @Query("SELECT p FROM Product p " +
+           "LEFT JOIN OrderItem oi ON oi.product = p " +
+           "LEFT JOIN oi.shopOrder so " +
+           "LEFT JOIN so.order o " +
+           "WHERE p.shop.shopId = :shopId AND p.status = :status AND p.shop.status = 'ACTIVE' " +
+           "GROUP BY p " +
+           "ORDER BY COALESCE(SUM(CASE WHEN o.orderStatus <> 'CANCELLED' THEN oi.quantity ELSE 0 END), 0) DESC")
+    Page<Product> findTopSellingProductsByShop(@Param("shopId") Integer shopId, @Param("status") ProductStatus status, Pageable pageable);
+
+    @Query("SELECT p FROM Product p " +
+           "LEFT JOIN OrderItem oi ON oi.product = p " +
+           "LEFT JOIN oi.shopOrder so " +
+           "LEFT JOIN so.order o " +
+           "WHERE p.shop.shopId = :shopId AND p.status != 'DELETED' " +
+           "GROUP BY p " +
+           "ORDER BY COALESCE(SUM(CASE WHEN o.orderStatus <> 'CANCELLED' THEN oi.quantity ELSE 0 END), 0) DESC")
+    Page<Product> findTopSellingProductsBySeller(@Param("shopId") Integer shopId, Pageable pageable);
 }

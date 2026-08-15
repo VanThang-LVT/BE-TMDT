@@ -104,9 +104,30 @@ public class VNPayService {
                 paymentTransactionRepository.save(transactionLog);
                 
                 return "00".equals(responseCode);
+            } else {
+                PaymentTransaction transactionLog = PaymentTransaction.builder()
+                        .payment(payment)
+                        .gatewayName("VNPAY")
+                        .gatewayTransactionCode(vnp_TransactionNo)
+                        .amount(refundAmount)
+                        .transactionStatus("HOAN_TIEN_THAT_BAI")
+                        .build();
+                paymentTransactionRepository.save(transactionLog);
             }
         } catch (Exception e) {
             log.error("Lỗi khi gọi API hoàn tiền VNPAY", e);
+            try {
+                PaymentTransaction transactionLog = PaymentTransaction.builder()
+                        .payment(payment)
+                        .gatewayName("VNPAY")
+                        .gatewayTransactionCode(payment.getTransactionCode() != null ? payment.getTransactionCode() : "N/A")
+                        .amount(refundAmount)
+                        .transactionStatus("HOAN_TIEN_THAT_BAI")
+                        .build();
+                paymentTransactionRepository.save(transactionLog);
+            } catch (Exception ex) {
+                log.error("Lỗi khi ghi nhận giao dịch hoàn tiền thất bại", ex);
+            }
         }
         return false;
     }

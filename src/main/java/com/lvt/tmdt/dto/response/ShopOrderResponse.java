@@ -35,4 +35,5 @@ public class ShopOrderResponse {
     private String paymentMethod;
     private BigDecimal voucherDiscount;
     private String warningMessage;
+    private String refundStatus;
 }

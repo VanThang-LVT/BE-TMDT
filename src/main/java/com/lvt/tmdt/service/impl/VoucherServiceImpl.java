@@ -8,6 +8,7 @@ import com.lvt.tmdt.enums.DiscountType;
 import com.lvt.tmdt.mapper.VoucherMapper;
 import com.lvt.tmdt.repository.UserRepository;
 import com.lvt.tmdt.repository.VoucherRepository;
+import com.lvt.tmdt.repository.VoucherUsageRepository;
 import com.lvt.tmdt.service.intf.VoucherService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -28,6 +29,7 @@ public class VoucherServiceImpl implements VoucherService {
     private final VoucherRepository voucherRepository;
     private final UserRepository userRepository;
     private final VoucherMapper voucherMapper;
+    private final VoucherUsageRepository voucherUsageRepository;
 
     @Override
     @Transactional(readOnly = true)
@@ -87,11 +89,13 @@ public class VoucherServiceImpl implements VoucherService {
 
     @Override
     @Transactional(readOnly = true)
-    public Optional<Voucher> findBestVoucher(BigDecimal orderAmount) {
+    public Optional<Voucher> findBestVoucher(BigDecimal orderAmount, Integer userId) {
         List<Voucher> applicable = voucherRepository.findApplicableVouchers(orderAmount, LocalDateTime.now());
         if (applicable.isEmpty())
             return Optional.empty();
         return applicable.stream()
+                .filter(v -> userId == null || !voucherUsageRepository
+                        .existsByVoucher_VoucherIdAndUser_UserId(v.getVoucherId(), userId))
                 .max((a, b) -> calculateDiscount(a, orderAmount).compareTo(calculateDiscount(b, orderAmount)));
     }
 
@@ -115,8 +119,8 @@ public class VoucherServiceImpl implements VoucherService {
 
     @Override
     @Transactional(readOnly = true)
-    public VoucherResponse previewBestVoucher(BigDecimal orderAmount) {
-        Optional<Voucher> best = findBestVoucher(orderAmount);
+    public VoucherResponse previewBestVoucher(BigDecimal orderAmount, Integer userId) {
+        Optional<Voucher> best = findBestVoucher(orderAmount, userId);
         if (best.isEmpty()) return null;
 
         Voucher voucher = best.get();
@@ -131,13 +135,28 @@ public class VoucherServiceImpl implements VoucherService {
 
     @Override
     @Transactional(readOnly = true)
-    public List<VoucherResponse> getAvailableVouchers(BigDecimal orderAmount) {
+    public List<VoucherResponse> getAvailableVouchers(BigDecimal orderAmount, Integer userId) {
         List<Voucher> applicable = voucherRepository.findApplicableVouchers(orderAmount, LocalDateTime.now());
-        return applicable.stream().map(v -> {
-            VoucherResponse response = voucherMapper.mapToResponse(v);
-            response.setDiscountAmount(calculateDiscount(v, orderAmount));
-            return response;
-        }).toList();
+        return applicable.stream()
+                .filter(v -> userId == null || !voucherUsageRepository
+                        .existsByVoucher_VoucherIdAndUser_UserId(v.getVoucherId(), userId))
+                .map(v -> {
+                    VoucherResponse response = voucherMapper.mapToResponse(v);
+                    response.setDiscountAmount(calculateDiscount(v, orderAmount));
+                    return response;
+                }).toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<VoucherResponse> getUsedVouchers(Integer userId) {
+        if (userId == null) {
+            return List.of();
+        }
+        return voucherUsageRepository.findDistinctVouchersByUserId(userId)
+                .stream()
+                .map(voucherMapper::mapToResponse)
+                .toList();
     }
 }
 

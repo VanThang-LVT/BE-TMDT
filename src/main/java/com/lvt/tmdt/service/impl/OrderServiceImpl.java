@@ -12,23 +12,12 @@ import com.lvt.tmdt.dto.response.ShopOrderResponse;
 import com.lvt.tmdt.dto.response.AdminReconciliationResponse;
 import com.lvt.tmdt.dto.response.SellerReconciliationResponse;
 import com.lvt.tmdt.mapper.OrderMapper;
-import com.lvt.tmdt.repository.CartItemRepository;
-import com.lvt.tmdt.repository.CategoryRepository;
-import com.lvt.tmdt.repository.CommissionConfigRepository;
-import com.lvt.tmdt.repository.NotificationRepository;
-import com.lvt.tmdt.repository.OrderRepository;
-import com.lvt.tmdt.repository.OrderStatusHistoryRepository;
-import com.lvt.tmdt.repository.ProductRepository;
-import com.lvt.tmdt.repository.ProductVariantRepository;
-import com.lvt.tmdt.repository.ShopOrderRepository;
-import com.lvt.tmdt.repository.ShopRepository;
-import com.lvt.tmdt.repository.UserRepository;
-import com.lvt.tmdt.repository.PaymentRepository;
-import com.lvt.tmdt.repository.VoucherRepository;
-import com.lvt.tmdt.repository.VoucherUsageRepository;
+import com.lvt.tmdt.repository.*;
 import com.lvt.tmdt.service.intf.OrderService;
 import com.lvt.tmdt.service.intf.EmailService;
 import com.lvt.tmdt.service.intf.VoucherService;
+import com.lvt.tmdt.event.ProductStockChangedEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,7 +28,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import com.lvt.tmdt.service.impl.VNPayService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
@@ -52,6 +40,9 @@ import lombok.extern.slf4j.Slf4j;
 @Service
 @Slf4j
 public class OrderServiceImpl implements OrderService {
+
+    @Autowired
+    private ApplicationEventPublisher eventPublisher;
 
     @Autowired
     private OrderRepository orderRepository;
@@ -70,7 +61,7 @@ public class OrderServiceImpl implements OrderService {
 
     @Autowired
     private OrderMapper orderMapper;
-    
+
     @Autowired
     private VNPayService vnPayService;
 
@@ -113,11 +104,61 @@ public class OrderServiceImpl implements OrderService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy người dùng"));
 
-        List<CartItem> cartItems = cartItemRepository.findAllById(request.getCartItemIds());
+        List<CartItem> cartItems = validateCartItems(request.getCartItemIds());
+        OrderTotalsResult totals = calculateOrderTotals(cartItems);
+        Voucher appliedVoucher = resolveVoucher(request.getVoucherId(), totals.originalAmount, userId);
+
+        BigDecimal discountAmount = appliedVoucher != null
+                ? voucherService.calculateDiscount(appliedVoucher, totals.originalAmount)
+                : BigDecimal.ZERO;
+        BigDecimal totalAmount = totals.originalAmount.subtract(discountAmount).max(BigDecimal.ZERO);
+
+        Order savedOrder = buildAndPersistOrder(user, request, totals, appliedVoucher, discountAmount, totalAmount);
+
+        recordVoucherUsage(appliedVoucher, user, savedOrder);
+        createPaymentRecord(savedOrder);
+        sendSellerNotifications(savedOrder, user);
+        cartItemRepository.deleteAll(cartItems);
+        sendOrderConfirmationEmailAsync(savedOrder);
+
+        List<ShopOrderResponse> shopOrderResponses = savedOrder.getShopOrders() != null
+                ? savedOrder.getShopOrders().stream()
+                        .map(so -> orderMapper.mapShopOrderToResponse(so, calculateRefundStatusForShopOrder(so)))
+                        .collect(Collectors.toList())
+                : null;
+        String parentRefundStatus = calculateRefundStatusForOrder(savedOrder);
+        return orderMapper.mapToResponse(savedOrder, parentRefundStatus, shopOrderResponses);
+    }
+
+    // Inner class truyền dữ liệu giữa các private methods
+    private static class OrderTotalsResult {
+        final Map<Shop, List<CartItem>> itemsByShop;
+        final Map<Shop, BigDecimal> shopSubtotals;
+        final Map<Shop, BigDecimal> shopCommissions;
+        final BigDecimal originalAmount;
+
+        OrderTotalsResult(Map<Shop, List<CartItem>> itemsByShop,
+                Map<Shop, BigDecimal> shopSubtotals,
+                Map<Shop, BigDecimal> shopCommissions,
+                BigDecimal originalAmount) {
+            this.itemsByShop = itemsByShop;
+            this.shopSubtotals = shopSubtotals;
+            this.shopCommissions = shopCommissions;
+            this.originalAmount = originalAmount;
+        }
+    }
+
+    // Xác thực giỏ hàng
+    private List<CartItem> validateCartItems(List<Long> cartItemIds) {
+        List<CartItem> cartItems = cartItemRepository.findAllById(cartItemIds);
         if (cartItems.isEmpty()) {
             throw new IllegalArgumentException("Giỏ hàng trống hoặc không hợp lệ");
         }
+        return cartItems;
+    }
 
+    // Tính toán tổng tiền & hoa hồng
+    private OrderTotalsResult calculateOrderTotals(List<CartItem> cartItems) {
         Map<Shop, List<CartItem>> itemsByShop = new HashMap<>();
         Map<Shop, BigDecimal> shopSubtotals = new HashMap<>();
         Map<Shop, BigDecimal> shopCommissions = new HashMap<>();
@@ -125,192 +166,164 @@ public class OrderServiceImpl implements OrderService {
 
         for (CartItem item : cartItems) {
             Shop shop = item.getProduct().getShop();
-            if (!itemsByShop.containsKey(shop)) {
-                itemsByShop.put(shop, new ArrayList<>());
-                shopSubtotals.put(shop, BigDecimal.ZERO);
-                shopCommissions.put(shop, BigDecimal.ZERO);
-            }
-            itemsByShop.get(shop).add(item);
+            itemsByShop.computeIfAbsent(shop, k -> new ArrayList<>()).add(item);
+            shopSubtotals.putIfAbsent(shop, BigDecimal.ZERO);
+            shopCommissions.putIfAbsent(shop, BigDecimal.ZERO);
 
-            BigDecimal price;
-            if (item.getProductVariant() != null) {
-                price = item.getProductVariant().getPrice();
-            } else {
-                price = item.getProduct().getPrice();
-            }
+            BigDecimal price = item.getProductVariant() != null
+                    ? item.getProductVariant().getPrice()
+                    : item.getProduct().getPrice();
             BigDecimal itemSubtotal = price.multiply(BigDecimal.valueOf(item.getQuantity()));
-
-            BigDecimal currentShopTotal = shopSubtotals.get(shop);
-            shopSubtotals.put(shop, currentShopTotal.add(itemSubtotal));
+            shopSubtotals.merge(shop, itemSubtotal, BigDecimal::add);
             totalAmount = totalAmount.add(itemSubtotal);
 
-            Category itemCategory = item.getProduct().getCategory();
-            Category rootCategory = itemCategory;
-
-            // Tìm thể loại cha gốc
+            // Tìm danh mục cha gốc để lấy tỷ lệ hoa hồng
+            Category rootCategory = item.getProduct().getCategory();
             while (rootCategory.getParentId() != null) {
-                Category parentCat = categoryRepository.findById(rootCategory.getParentId()).orElse(null);
-                if (parentCat != null) {
-                    rootCategory = parentCat;
-                } else {
+                Category parent = categoryRepository.findById(rootCategory.getParentId()).orElse(null);
+                if (parent == null)
                     break;
-                }
+                rootCategory = parent;
             }
-
-            // Lấy hoa hồng của thể loại cha gốc
             CommissionConfig config = commissionConfigRepository
                     .findLatestByCategoryAndStatus(rootCategory.getCategoryId(), CommissionStatus.ACTIVE)
                     .orElse(null);
-            
-            BigDecimal commRate = config != null ? config.getCommissionRate() : BigDecimal.valueOf(0.05); // Default 5%
-
-            BigDecimal itemCommission = itemSubtotal.multiply(commRate);
-
-            BigDecimal currentShopCommission = shopCommissions.get(shop);
-            shopCommissions.put(shop, currentShopCommission.add(itemCommission));
+            BigDecimal commRate = config != null ? config.getCommissionRate() : BigDecimal.valueOf(0.05);
+            shopCommissions.merge(shop, itemSubtotal.multiply(commRate), BigDecimal::add);
         }
 
+        return new OrderTotalsResult(itemsByShop, shopSubtotals, shopCommissions, totalAmount);
+    }
 
-        BigDecimal originalAmount = totalAmount;
-
-        // === APPLY VOUCHER ===
-        Voucher appliedVoucher = null;
-        if (request.getVoucherId() != null) {
-            appliedVoucher = voucherRepository.findById(request.getVoucherId())
-                .filter(v -> v.getStatus() == com.lvt.tmdt.enums.VoucherStatus.ACTIVE && 
-                             v.getStartDate().isBefore(java.time.LocalDateTime.now()) && 
-                             v.getEndDate().isAfter(java.time.LocalDateTime.now()) && 
-                             v.getUsedQuantity() < v.getQuantity() && 
-                             (v.getMinOrderAmount() == null || originalAmount.compareTo(v.getMinOrderAmount()) >= 0))
+    // Xử lý & validate voucher
+    private Voucher resolveVoucher(Integer voucherId, BigDecimal originalAmount, Integer userId) {
+        if (voucherId == null) {
+            return null;
+        }
+        Voucher voucher = voucherRepository.findById(voucherId)
+                .filter(v -> v.getStatus() == com.lvt.tmdt.enums.VoucherStatus.ACTIVE &&
+                        v.getStartDate().isBefore(LocalDateTime.now()) &&
+                        v.getEndDate().isAfter(LocalDateTime.now()) &&
+                        v.getUsedQuantity() < v.getQuantity() &&
+                        (v.getMinOrderAmount() == null || originalAmount.compareTo(v.getMinOrderAmount()) >= 0))
                 .orElseThrow(() -> new IllegalArgumentException("Voucher không hợp lệ hoặc đã hết hạn"));
-        } else {
-            // Auto apply if no specific voucher is selected
-            appliedVoucher = voucherService.findBestVoucher(originalAmount).orElse(null);
-        }
 
-        BigDecimal discountAmount = BigDecimal.ZERO;
-        if (appliedVoucher != null) {
-            discountAmount = voucherService.calculateDiscount(appliedVoucher, originalAmount);
-            totalAmount = originalAmount.subtract(discountAmount).max(BigDecimal.ZERO);
+        if (voucherUsageRepository.existsByVoucher_VoucherIdAndUser_UserId(voucher.getVoucherId(), userId)) {
+            throw new IllegalArgumentException("Bạn đã sử dụng voucher này rồi");
         }
+        return voucher;
+    }
 
-        Order order = orderMapper.mapToEntity(request, user, originalAmount, totalAmount, discountAmount,
+    // Tạo đơn hàng, kiểm tra & trừ tồn kho
+    private Order buildAndPersistOrder(User user, OrderRequest request, OrderTotalsResult totals,
+            Voucher appliedVoucher, BigDecimal discountAmount, BigDecimal totalAmount) {
+        Order order = orderMapper.mapToEntity(request, user, totals.originalAmount, totalAmount, discountAmount,
                 appliedVoucher != null ? appliedVoucher.getVoucherId() : null);
-        for (Shop shop : itemsByShop.keySet()) {
-            List<CartItem> shopCartItems = itemsByShop.get(shop);
 
-            BigDecimal shopSubtotal = shopSubtotals.get(shop);
-            BigDecimal commission = shopCommissions.get(shop);
-            BigDecimal sellerAmount = shopSubtotal.subtract(commission);
+        for (Shop shop : totals.itemsByShop.keySet()) {
+            BigDecimal shopSubtotal = totals.shopSubtotals.get(shop);
+            BigDecimal commission = totals.shopCommissions.get(shop);
+            ShopOrder shopOrder = orderMapper.mapToShopOrderEntity(
+                    order, shop, shopSubtotal, commission, shopSubtotal.subtract(commission));
 
-            ShopOrder shopOrder = orderMapper.mapToShopOrderEntity(order, shop, shopSubtotal, commission, sellerAmount);
-
-            for (CartItem cartItem : shopCartItems) {
+            for (CartItem cartItem : totals.itemsByShop.get(shop)) {
                 Product product = cartItem.getProduct();
                 ProductVariant variant = cartItem.getProductVariant();
                 int quantity = cartItem.getQuantity();
 
-                BigDecimal itemPrice;
-                int availableStock;
-                if (variant != null) {
-                    itemPrice = variant.getPrice();
-                    availableStock = variant.getStockQuantity();
-                } else {
-                    itemPrice = product.getPrice();
-                    availableStock = product.getStockQuantity();
-                }
+                BigDecimal itemPrice = variant != null ? variant.getPrice() : product.getPrice();
+                int availableStock = variant != null ? variant.getStockQuantity() : product.getStockQuantity();
+
                 if (availableStock < quantity) {
                     throw new IllegalArgumentException(
                             "Sản phẩm " + product.getProductName() + " không đủ số lượng trong kho");
                 }
-                // Cập nhật stock
-                if (variant != null) {
-                    variant.setStockQuantity(availableStock - quantity);
-                    productVariantRepository.save(variant);
-                } else {
-                    product.setStockQuantity(availableStock - quantity);
-                    productRepository.save(product);
-                }
-                BigDecimal itemSubtotal = itemPrice.multiply(BigDecimal.valueOf(quantity));
-                OrderItem orderItem = orderMapper.mapToOrderItemEntity(
-                        shopOrder,
-                        product,
-                        variant,
-                        quantity,
-                        itemPrice,
-                        itemSubtotal);
-                shopOrder.getOrderItems().add(orderItem);
-            }
 
+                // Cập nhật stock và kiểm tra tồn kho
+                int newStock = availableStock - quantity;
+                if (variant != null) {
+                    variant.setStockQuantity(newStock);
+                    productVariantRepository.save(variant);
+                    eventPublisher.publishEvent(new ProductStockChangedEvent(this, product, variant, newStock));
+                } else {
+                    product.setStockQuantity(newStock);
+                    productRepository.save(product);
+                    eventPublisher.publishEvent(new ProductStockChangedEvent(this, product, null, newStock));
+                }
+
+                BigDecimal itemSubtotal = itemPrice.multiply(BigDecimal.valueOf(quantity));
+                shopOrder.getOrderItems().add(
+                        orderMapper.mapToOrderItemEntity(shopOrder, product, variant, quantity, itemPrice,
+                                itemSubtotal));
+            }
             order.getShopOrders().add(shopOrder);
         }
-        Order savedOrder = orderRepository.save(order);
 
-        // Ghi nhận sử dụng voucher và tăng usedQuantity
-        if (appliedVoucher != null) {
-            appliedVoucher.setUsedQuantity(appliedVoucher.getUsedQuantity() + 1);
-            voucherRepository.save(appliedVoucher);
+        return orderRepository.save(order);
+    }
 
-            VoucherUsage usage = VoucherUsage.builder()
-                    .voucher(appliedVoucher)
-                    .user(user)
-                    .order(savedOrder)
-                    .build();
-            voucherUsageRepository.save(usage);
-        }
+    // Ghi nhận sử dụng voucher
+    private void recordVoucherUsage(Voucher appliedVoucher, User user, Order savedOrder) {
+        if (appliedVoucher == null)
+            return;
+        appliedVoucher.setUsedQuantity(appliedVoucher.getUsedQuantity() + 1);
+        voucherRepository.save(appliedVoucher);
+        voucherUsageRepository.save(VoucherUsage.builder()
+                .voucher(appliedVoucher)
+                .user(user)
+                .order(savedOrder)
+                .build());
+    }
 
-        Payment payment = Payment.builder()
+    // Tạo bản ghi thanh toán
+    private void createPaymentRecord(Order savedOrder) {
+        paymentRepository.save(Payment.builder()
                 .order(savedOrder)
                 .paymentMethod(savedOrder.getPaymentMethod().name())
                 .amount(savedOrder.getTotalAmount())
                 .paymentStatus(savedOrder.getPaymentMethod() == PaymentMethod.COD ? "UNPAID" : "PENDING")
-                .build();
-        paymentRepository.save(payment);
+                .build());
+    }
 
-        if (savedOrder.getPaymentMethod() == PaymentMethod.COD) {
-            for (ShopOrder shopOrder : savedOrder.getShopOrders()) {
-                StringBuilder contentBuilder = new StringBuilder();
-                contentBuilder.append("Khách hàng ").append(user.getFullName()).append(" vừa đặt mua:\n");
-                
-                for (OrderItem item : shopOrder.getOrderItems()) {
-                    contentBuilder.append("- ").append(item.getProduct().getProductName());
-                    
-                    if (item.getVariant() != null) {
-                        List<String> attributes = new ArrayList<>();
-                        for (VariantAttribute attr : item.getVariant().getVariantAttributes()) {
-                            attributes.add(attr.getCategoryAttribute().getAttrName() + ": " + attr.getValueString());
-                        }
-                        contentBuilder.append(" (").append(String.join(", ", attributes)).append(")");
+    // Gửi thông báo cho seller (chỉ COD)
+    private void sendSellerNotifications(Order savedOrder, User user) {
+        if (savedOrder.getPaymentMethod() != PaymentMethod.COD)
+            return;
+        for (ShopOrder shopOrder : savedOrder.getShopOrders()) {
+            StringBuilder content = new StringBuilder();
+            content.append("Khách hàng ").append(user.getFullName()).append(" vừa đặt mua:\n");
+            for (OrderItem item : shopOrder.getOrderItems()) {
+                content.append("- ").append(item.getProduct().getProductName());
+                if (item.getVariant() != null) {
+                    List<String> attrs = new ArrayList<>();
+                    for (VariantAttribute attr : item.getVariant().getVariantAttributes()) {
+                        attrs.add(attr.getCategoryAttribute().getAttrName() + ": " + attr.getValueString());
                     }
-                    
-                    contentBuilder.append(" x").append(item.getQuantity()).append("\n");
+                    content.append(" (").append(String.join(", ", attrs)).append(")");
                 }
-
-                Notification notification = Notification.builder()
-                        .user(shopOrder.getShop().getUser())
-                        .title("Đơn hàng mới")
-                        .content(contentBuilder.toString().trim())
-                        .isRead(false)
-                        .build();
-                notificationRepository.save(notification);
+                content.append(" x").append(item.getQuantity()).append("\n");
             }
+            notificationRepository.save(Notification.builder()
+                    .user(shopOrder.getShop().getUser())
+                    .title("Đơn hàng mới")
+                    .content(content.toString().trim())
+                    .isRead(false)
+                    .build());
         }
+    }
 
-        cartItemRepository.deleteAll(cartItems);
-
-
-        if (savedOrder.getPaymentMethod() == PaymentMethod.COD) {
-            new Thread(() -> {
-                try {
-                    Thread.sleep(1000);
-                    emailService.sendOrderConfirmationEmail(savedOrder.getOrderId());
-                } catch (Exception ex) {
-                    ex.printStackTrace();
-                }
-            }).start();
-        }
-
-        return orderMapper.mapToResponse(savedOrder);
+    // Gửi email xác nhận
+    private void sendOrderConfirmationEmailAsync(Order savedOrder) {
+        if (savedOrder.getPaymentMethod() != PaymentMethod.COD)
+            return;
+        new Thread(() -> {
+            try {
+                Thread.sleep(1000);
+                emailService.sendOrderConfirmationEmail(savedOrder.getOrderId());
+            } catch (Exception ex) {
+                ex.printStackTrace();
+            }
+        }).start();
     }
 
     @Override
@@ -318,40 +331,50 @@ public class OrderServiceImpl implements OrderService {
     public List<OrderResponse> getMyOrders(Integer userId) {
         return orderRepository.findByUser_UserIdOrderByCreatedAtDesc(userId)
                 .stream()
-                .map(orderMapper::mapToResponse)
+                .map(order -> {
+                    List<ShopOrderResponse> shopOrderResponses = order.getShopOrders() != null
+                            ? order.getShopOrders().stream()
+                                    .map(so -> orderMapper.mapShopOrderToResponse(so,
+                                            calculateRefundStatusForShopOrder(so)))
+                                    .collect(Collectors.toList())
+                            : null;
+                    String parentRefundStatus = calculateRefundStatusForOrder(order);
+                    return orderMapper.mapToResponse(order, parentRefundStatus, shopOrderResponses);
+                })
                 .collect(Collectors.toList());
     }
 
     @Override
     @Transactional(readOnly = true)
-    public Page<ShopOrderResponse> getSellerOrders(Integer userId, String keyword, List<ShopOrderStatus> statuses, LocalDateTime startDate, LocalDateTime endDate, Pageable pageable) {
+    public Page<ShopOrderResponse> getSellerOrders(Integer userId, String keyword, List<ShopOrderStatus> statuses,
+            LocalDateTime startDate, LocalDateTime endDate, Pageable pageable) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy người dùng"));
         Shop shop = shopRepository.findByUser(user)
                 .orElseThrow(() -> new IllegalArgumentException("Bạn chưa có gian hàng"));
-                
+
         Page<ShopOrder> page = shopOrderRepository.findSellerOrdersFiltered(
                 shop.getShopId(),
                 keyword,
                 statuses != null && statuses.isEmpty() ? null : statuses,
                 startDate,
                 endDate,
-                pageable
-        );
-        return page.map(orderMapper::mapShopOrderToResponse);
+                pageable);
+        return page.map(so -> orderMapper.mapShopOrderToResponse(so, calculateRefundStatusForShopOrder(so)));
     }
 
     @Override
     @Transactional
-    public ShopOrderResponse updateShopOrderStatus(Integer userId, Long shopOrderId, ShopOrderStatus status, String cancelReason) {
+    public ShopOrderResponse updateShopOrderStatus(Integer userId, Long shopOrderId, ShopOrderStatus status,
+            String cancelReason) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy người dùng"));
         Shop shop = shopRepository.findByUser(user)
                 .orElseThrow(() -> new IllegalArgumentException("Bạn chưa có gian hàng"));
-                
+
         ShopOrder shopOrder = shopOrderRepository.findById(shopOrderId)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đơn hàng của shop"));
-                
+
         if (!shopOrder.getShop().getShopId().equals(shop.getShopId())) {
             throw new IllegalArgumentException("Đơn hàng không thuộc về gian hàng của bạn");
         }
@@ -362,10 +385,11 @@ public class OrderServiceImpl implements OrderService {
 
         if (status == ShopOrderStatus.CANCELLED) {
             if (shopOrder.getStatus() != ShopOrderStatus.UNPAID && shopOrder.getStatus() != ShopOrderStatus.PENDING) {
-                throw new IllegalArgumentException("Người bán chỉ có thể hủy đơn hàng khi đang chờ thanh toán hoặc chờ xác nhận");
+                throw new IllegalArgumentException(
+                        "Người bán chỉ có thể hủy đơn hàng khi đang chờ thanh toán hoặc chờ xác nhận");
             }
         }
-        
+
         String oldStatusStr = shopOrder.getStatus().name();
         String newStatusStr = status.name();
 
@@ -377,7 +401,8 @@ public class OrderServiceImpl implements OrderService {
 
         Order parentOrder = saved.getOrder();
         boolean allFinished = parentOrder.getShopOrders().stream()
-                .allMatch(so -> so.getStatus() == ShopOrderStatus.COMPLETED || so.getStatus() == ShopOrderStatus.CANCELLED);
+                .allMatch(so -> so.getStatus() == ShopOrderStatus.COMPLETED
+                        || so.getStatus() == ShopOrderStatus.CANCELLED);
 
         if (allFinished) {
             boolean hasCompleted = parentOrder.getShopOrders().stream()
@@ -389,26 +414,26 @@ public class OrderServiceImpl implements OrderService {
             }
             orderRepository.save(parentOrder);
         }
-        
+
         boolean refundSuccess = true;
         if (status == ShopOrderStatus.CANCELLED) {
             refundSuccess = processRefundIfVnpay(saved);
             restoreStock(saved);
 
             String notifTitle = "Đơn hàng đã bị hủy";
-            String notifContent = String.format("Đơn hàng #%s của bạn từ gian hàng %s đã bị hủy. Lý do: %s", 
-                saved.getOrder().getOrderId(), 
-                shop.getShopName(), 
-                cancelReason != null ? cancelReason : "Không có lý do");
+            String notifContent = String.format("Đơn hàng #%s của bạn từ gian hàng %s đã bị hủy. Lý do: %s",
+                    saved.getOrder().getOrderId(),
+                    shop.getShopName(),
+                    cancelReason != null ? cancelReason : "Không có lý do");
             Notification notification = Notification.builder()
-                .user(saved.getOrder().getUser())
-                .title(notifTitle)
-                .content(notifContent)
-                .isRead(false)
-                .build();
+                    .user(saved.getOrder().getUser())
+                    .title(notifTitle)
+                    .content(notifContent)
+                    .isRead(false)
+                    .build();
             notificationRepository.save(notification);
         }
-        
+
         OrderStatusHistory history = OrderStatusHistory.builder()
                 .shopOrder(saved)
                 .oldStatus(oldStatusStr)
@@ -416,10 +441,12 @@ public class OrderServiceImpl implements OrderService {
                 .updatedBy(user)
                 .build();
         orderStatusHistoryRepository.save(history);
-        
-        ShopOrderResponse response = orderMapper.mapShopOrderToResponse(saved);
+
+        String refundStatus = calculateRefundStatusForShopOrder(saved);
+        ShopOrderResponse response = orderMapper.mapShopOrderToResponse(saved, refundStatus);
         if (!refundSuccess) {
-            response.setWarningMessage("Đã huỷ đơn thành công. TUY NHIÊN, hệ thống gặp lỗi khi gửi yêu cầu hoàn tiền VNPAY tự động! Vui lòng báo lại cho Quản trị viên (Admin) sàn để trực tiếp đối soát và xử lý hoàn tiền cho khách hàng.");
+            response.setWarningMessage(
+                    "Đã huỷ đơn thành công. TUY NHIÊN, hệ thống gặp lỗi khi gửi yêu cầu hoàn tiền VNPAY tự động! Vui lòng báo lại cho Quản trị viên (Admin) sàn để trực tiếp đối soát và xử lý hoàn tiền cho khách hàng.");
         }
         return response;
     }
@@ -429,7 +456,7 @@ public class OrderServiceImpl implements OrderService {
     public Map<String, Long> getOrderCountsByStatus(Integer userId) {
         Shop shop = shopRepository.findByUser_UserId(userId)
                 .orElseThrow(() -> new IllegalArgumentException("Người dùng chưa có gian hàng"));
-        
+
         List<Object[]> results = shopOrderRepository.countOrdersByStatus(shop.getShopId());
         Map<String, Long> counts = new HashMap<>();
 
@@ -438,13 +465,13 @@ public class OrderServiceImpl implements OrderService {
                 counts.put(status.name(), 0L);
             }
         }
-        
+
         for (Object[] row : results) {
             ShopOrderStatus status = (ShopOrderStatus) row[0];
             Long count = (Long) row[1];
             counts.put(status.name(), count);
         }
-        
+
         return counts;
     }
 
@@ -479,7 +506,8 @@ public class OrderServiceImpl implements OrderService {
 
         Order parentOrder = shopOrder.getOrder();
         boolean allFinished = parentOrder.getShopOrders().stream()
-                .allMatch(so -> so.getStatus() == ShopOrderStatus.COMPLETED || so.getStatus() == ShopOrderStatus.CANCELLED);
+                .allMatch(so -> so.getStatus() == ShopOrderStatus.COMPLETED
+                        || so.getStatus() == ShopOrderStatus.CANCELLED);
 
         if (allFinished) {
             boolean hasCompleted = parentOrder.getShopOrders().stream()
@@ -492,7 +520,8 @@ public class OrderServiceImpl implements OrderService {
             orderRepository.save(parentOrder);
         }
 
-        return orderMapper.mapShopOrderToResponse(saved);
+        String refundStatus = calculateRefundStatusForShopOrder(saved);
+        return orderMapper.mapShopOrderToResponse(saved, refundStatus);
     }
 
     @Override
@@ -504,7 +533,7 @@ public class OrderServiceImpl implements OrderService {
 
         if ("week".equalsIgnoreCase(period)) {
             start = now.with(TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
-                       .withHour(0).withMinute(0).withSecond(0).withNano(0);
+                    .withHour(0).withMinute(0).withSecond(0).withNano(0);
             end = start.plusDays(7).minusNanos(1);
         } else if ("year".equalsIgnoreCase(period)) {
             start = now.withDayOfYear(1).withHour(0).withMinute(0).withSecond(0).withNano(0);
@@ -573,8 +602,7 @@ public class OrderServiceImpl implements OrderService {
         return orderMapper.mapToAdminReconciliationResponse(
                 totalOrders, completedOrders, pendingOrders, cancelledOrders,
                 totalRevenue, totalCommission, totalSellerPayout, pendingSettlement,
-                totalVoucherDiscount, netPlatformRevenue, shopDetails, monthlyDetails
-        );
+                totalVoucherDiscount, netPlatformRevenue, shopDetails, monthlyDetails);
     }
 
     @Override
@@ -590,7 +618,7 @@ public class OrderServiceImpl implements OrderService {
 
         if ("week".equalsIgnoreCase(period)) {
             start = now.with(TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
-                       .withHour(0).withMinute(0).withSecond(0).withNano(0);
+                    .withHour(0).withMinute(0).withSecond(0).withNano(0);
             end = start.plusDays(7).minusNanos(1);
         } else if ("year".equalsIgnoreCase(period)) {
             start = now.withDayOfYear(1).withHour(0).withMinute(0).withSecond(0).withNano(0);
@@ -640,14 +668,13 @@ public class OrderServiceImpl implements OrderService {
 
         List<ShopOrder> orders = shopOrderRepository.getSellerReconciliationOrders(shopId, start, end);
         List<ShopOrderResponse> orderDetails = orders.stream()
-                .map(orderMapper::mapShopOrderToResponse)
+                .map(so -> orderMapper.mapShopOrderToResponse(so, calculateRefundStatusForShopOrder(so)))
                 .collect(Collectors.toList());
 
         return orderMapper.mapToSellerReconciliationResponse(
                 totalOrders, completedOrders, pendingOrders, cancelledOrders,
                 totalRevenue, totalCommission, totalSellerPayout, pendingSettlement,
-                shop.getShopName(), monthlyDetails, orderDetails
-        );
+                shop.getShopName(), monthlyDetails, orderDetails);
     }
 
     private List<Map<String, Object>> buildMonthlyList(List<Object[]> rows, String period) {
@@ -726,7 +753,6 @@ public class OrderServiceImpl implements OrderService {
         return new ArrayList<>(map.values());
     }
 
-
     private BigDecimal toBigDecimal(Object obj) {
         if (obj == null)
             return BigDecimal.ZERO;
@@ -741,7 +767,7 @@ public class OrderServiceImpl implements OrderService {
     @Transactional(readOnly = true)
     public Page<ShopOrderResponse> getAllAdminOrders(String keyword, ShopOrderStatus status, Pageable pageable) {
         Page<ShopOrder> pageData = shopOrderRepository.findAdminOrdersFiltered(keyword, status, pageable);
-        return pageData.map(orderMapper::mapShopOrderToResponse);
+        return pageData.map(so -> orderMapper.mapShopOrderToResponse(so, calculateRefundStatusForShopOrder(so)));
     }
 
     @Override
@@ -764,16 +790,16 @@ public class OrderServiceImpl implements OrderService {
 
         // Gửi thông báo cho khách hàng
         String notifTitle = "Đơn hàng đã bị hủy";
-        String notifContent = String.format("Đơn hàng #%s của bạn từ gian hàng %s đã bị Quản trị viên hủy. Lý do: %s", 
-            saved.getOrder().getOrderId(), 
-            saved.getShop().getShopName(), 
-            cancelReason != null ? cancelReason : "Không có lý do");
+        String notifContent = String.format("Đơn hàng #%s của bạn từ gian hàng %s đã bị Quản trị viên hủy. Lý do: %s",
+                saved.getOrder().getOrderId(),
+                saved.getShop().getShopName(),
+                cancelReason != null ? cancelReason : "Không có lý do");
         Notification notification = Notification.builder()
-            .user(saved.getOrder().getUser())
-            .title(notifTitle)
-            .content(notifContent)
-            .isRead(false)
-            .build();
+                .user(saved.getOrder().getUser())
+                .title(notifTitle)
+                .content(notifContent)
+                .isRead(false)
+                .build();
         notificationRepository.save(notification);
 
         OrderStatusHistory history = OrderStatusHistory.builder()
@@ -785,7 +811,8 @@ public class OrderServiceImpl implements OrderService {
 
         Order parentOrder = shopOrder.getOrder();
         boolean allFinished = parentOrder.getShopOrders().stream()
-                .allMatch(so -> so.getStatus() == ShopOrderStatus.COMPLETED || so.getStatus() == ShopOrderStatus.CANCELLED);
+                .allMatch(so -> so.getStatus() == ShopOrderStatus.COMPLETED
+                        || so.getStatus() == ShopOrderStatus.CANCELLED);
 
         if (allFinished) {
             boolean hasCompleted = parentOrder.getShopOrders().stream()
@@ -798,9 +825,87 @@ public class OrderServiceImpl implements OrderService {
             orderRepository.save(parentOrder);
         }
 
-        ShopOrderResponse response = orderMapper.mapShopOrderToResponse(saved);
+        String refundStatus = calculateRefundStatusForShopOrder(saved);
+        ShopOrderResponse response = orderMapper.mapShopOrderToResponse(saved, refundStatus);
         if (!refundSuccess) {
-            response.setWarningMessage("Đã huỷ đơn thành công. LƯU Ý: Hoàn tiền VNPAY tự động thất bại! Admin vui lòng đối soát với VNPAY và chuyển khoản thủ công cho khách hàng.");
+            response.setWarningMessage(
+                    "Đã huỷ đơn thành công. LƯU Ý: Hoàn tiền VNPAY tự động thất bại! Admin vui lòng đối soát với VNPAY và chuyển khoản thủ công cho khách hàng.");
+        }
+        return response;
+    }
+
+    @Override
+    @Transactional
+    public ShopOrderResponse cancelCustomerShopOrder(Integer userId, Long shopOrderId, String cancelReason) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy người dùng"));
+
+        ShopOrder shopOrder = shopOrderRepository.findById(shopOrderId)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy kiện hàng"));
+
+        if (!shopOrder.getOrder().getUser().getUserId().equals(userId)) {
+            throw new IllegalArgumentException("Đơn hàng không thuộc về tài khoản của bạn");
+        }
+
+        if (shopOrder.getStatus() != ShopOrderStatus.UNPAID && shopOrder.getStatus() != ShopOrderStatus.PENDING) {
+            throw new IllegalArgumentException(
+                    "Bạn chỉ có thể hủy kiện hàng khi đang ở trạng thái Chờ thanh toán hoặc Chờ xác nhận");
+        }
+
+        String oldStatus = shopOrder.getStatus().name();
+        shopOrder.setStatus(ShopOrderStatus.CANCELLED);
+        String finalReason = (cancelReason != null && !cancelReason.trim().isEmpty())
+                ? cancelReason
+                : "Người mua chủ động hủy đơn";
+        shopOrder.setCancelReason(finalReason);
+        ShopOrder saved = shopOrderRepository.save(shopOrder);
+
+        boolean refundSuccess = processRefundIfVnpay(saved);
+        restoreStock(saved);
+
+        String notifTitle = "Đơn hàng đã bị người mua hủy";
+        String notifContent = String.format("Khách hàng %s đã hủy kiện hàng #%s thuộc đơn hàng #%s. Lý do: %s",
+                user.getFullName() != null ? user.getFullName() : user.getEmail(),
+                saved.getShopOrderId(),
+                saved.getOrder().getOrderId(),
+                finalReason);
+        Notification notification = Notification.builder()
+                .user(saved.getShop().getUser())
+                .title(notifTitle)
+                .content(notifContent)
+                .isRead(false)
+                .build();
+        notificationRepository.save(notification);
+
+        OrderStatusHistory history = OrderStatusHistory.builder()
+                .shopOrder(saved)
+                .oldStatus(oldStatus)
+                .newStatus(ShopOrderStatus.CANCELLED.name())
+                .updatedBy(user)
+                .build();
+        orderStatusHistoryRepository.save(history);
+
+        Order parentOrder = shopOrder.getOrder();
+        boolean allFinished = parentOrder.getShopOrders().stream()
+                .allMatch(so -> so.getStatus() == ShopOrderStatus.COMPLETED
+                        || so.getStatus() == ShopOrderStatus.CANCELLED);
+
+        if (allFinished) {
+            boolean hasCompleted = parentOrder.getShopOrders().stream()
+                    .anyMatch(so -> so.getStatus() == ShopOrderStatus.COMPLETED);
+            if (hasCompleted) {
+                parentOrder.setOrderStatus(OrderStatus.COMPLETED);
+            } else {
+                parentOrder.setOrderStatus(OrderStatus.CANCELLED);
+            }
+            orderRepository.save(parentOrder);
+        }
+
+        String refundStatus = calculateRefundStatusForShopOrder(saved);
+        ShopOrderResponse response = orderMapper.mapShopOrderToResponse(saved, refundStatus);
+        if (!refundSuccess) {
+            response.setWarningMessage(
+                    "Đã hủy đơn thành công. LƯU Ý: Hoàn tiền VNPAY tự động thất bại! Vui lòng liên hệ Admin để được hỗ trợ đối soát hoàn tiền.");
         }
         return response;
     }
@@ -821,18 +926,23 @@ public class OrderServiceImpl implements OrderService {
                     }
                     String requestedBy = "ADMIN/SELLER";
 
-                    BigDecimal originalTotal = parentOrder.getTotalAmount().add(parentOrder.getDiscountAmount() != null ? parentOrder.getDiscountAmount() : BigDecimal.ZERO);
+                    BigDecimal originalTotal = parentOrder.getTotalAmount()
+                            .add(parentOrder.getDiscountAmount() != null ? parentOrder.getDiscountAmount()
+                                    : BigDecimal.ZERO);
                     BigDecimal discountProportion = BigDecimal.ZERO;
                     if (originalTotal.compareTo(BigDecimal.ZERO) > 0 && parentOrder.getDiscountAmount() != null) {
                         discountProportion = shopOrder.getSubtotalAmount()
                                 .divide(originalTotal, 4, RoundingMode.HALF_UP)
                                 .multiply(parentOrder.getDiscountAmount());
                     }
-                    BigDecimal actualRefundAmount = shopOrder.getSubtotalAmount().subtract(discountProportion).setScale(0, java.math.RoundingMode.HALF_UP).max(BigDecimal.ZERO);
+                    BigDecimal actualRefundAmount = shopOrder.getSubtotalAmount().subtract(discountProportion)
+                            .setScale(0, java.math.RoundingMode.HALF_UP).max(BigDecimal.ZERO);
 
-                    boolean refundSuccess = vnPayService.refundPayment(payment, actualRefundAmount, ipAddress, requestedBy);
+                    boolean refundSuccess = vnPayService.refundPayment(payment, actualRefundAmount, ipAddress,
+                            requestedBy);
                     if (!refundSuccess) {
-                        log.warn("Hoàn tiền VNPAY có thể đã thất bại hoặc yêu cầu xử lý thủ công cho đơn hàng {}", parentOrder.getOrderId());
+                        log.warn("Hoàn tiền VNPAY có thể đã thất bại hoặc yêu cầu xử lý thủ công cho đơn hàng {}",
+                                parentOrder.getOrderId());
                         return false;
                     }
                     return true;
@@ -858,5 +968,95 @@ public class OrderServiceImpl implements OrderService {
             }
         }
     }
-}
 
+    private String calculateRefundStatusForShopOrder(ShopOrder shopOrder) {
+        if (shopOrder == null || shopOrder.getOrder() == null || shopOrder.getStatus() != ShopOrderStatus.CANCELLED) {
+            return null;
+        }
+
+        Order parentOrder = shopOrder.getOrder();
+        if (parentOrder.getPaymentMethod() != PaymentMethod.VNPAY) {
+            return null;
+        }
+
+        java.util.Optional<Payment> paymentOpt = paymentRepository.findByOrder(parentOrder);
+        if (paymentOpt.isEmpty() || !"PAID".equalsIgnoreCase(paymentOpt.get().getPaymentStatus())) {
+            return null;
+        }
+
+        List<PaymentTransaction> txs = paymentOpt.get().getTransactions();
+        if (txs == null || txs.isEmpty()) {
+            return "PROCESSING";
+        }
+
+        BigDecimal originalTotal = parentOrder.getTotalAmount()
+                .add(parentOrder.getDiscountAmount() != null ? parentOrder.getDiscountAmount() : BigDecimal.ZERO);
+        BigDecimal discountProportion = BigDecimal.ZERO;
+        if (originalTotal.compareTo(BigDecimal.ZERO) > 0 && parentOrder.getDiscountAmount() != null) {
+            discountProportion = shopOrder.getSubtotalAmount()
+                    .divide(originalTotal, 4, RoundingMode.HALF_UP)
+                    .multiply(parentOrder.getDiscountAmount());
+        }
+        BigDecimal expectedRefundAmount = shopOrder.getSubtotalAmount()
+                .subtract(discountProportion)
+                .setScale(0, RoundingMode.HALF_UP)
+                .max(BigDecimal.ZERO);
+
+        java.util.Optional<PaymentTransaction> matchingTx = txs.stream()
+                .filter(t -> t.getTransactionStatus() != null && t.getTransactionStatus().startsWith("HOAN_TIEN_"))
+                .filter(t -> t.getAmount() != null
+                        && t.getAmount().setScale(0, RoundingMode.HALF_UP).compareTo(expectedRefundAmount) == 0)
+                .max((t1, t2) -> t1.getCreatedAt().compareTo(t2.getCreatedAt()));
+
+        if (matchingTx.isPresent()) {
+            String status = matchingTx.get().getTransactionStatus();
+            if ("HOAN_TIEN_THANH_CONG".equalsIgnoreCase(status))
+                return "SUCCESS";
+            if ("HOAN_TIEN_THAT_BAI".equalsIgnoreCase(status))
+                return "FAILED";
+        }
+
+        if (parentOrder.getShopOrders() != null && parentOrder.getShopOrders().size() == 1) {
+            java.util.Optional<PaymentTransaction> latestTx = txs.stream()
+                    .filter(t -> t.getTransactionStatus() != null && t.getTransactionStatus().startsWith("HOAN_TIEN_"))
+                    .max((t1, t2) -> t1.getCreatedAt().compareTo(t2.getCreatedAt()));
+            if (latestTx.isPresent()) {
+                String status = latestTx.get().getTransactionStatus();
+                if ("HOAN_TIEN_THANH_CONG".equalsIgnoreCase(status))
+                    return "SUCCESS";
+                if ("HOAN_TIEN_THAT_BAI".equalsIgnoreCase(status))
+                    return "FAILED";
+            }
+        }
+
+        return "PROCESSING";
+    }
+
+    private String calculateRefundStatusForOrder(Order parentOrder) {
+        if (parentOrder == null || parentOrder.getOrderStatus() != OrderStatus.CANCELLED) {
+            return null;
+        }
+
+        if (parentOrder.getPaymentMethod() != PaymentMethod.VNPAY) {
+            return null;
+        }
+
+        java.util.Optional<Payment> paymentOpt = paymentRepository.findByOrder(parentOrder);
+        if (paymentOpt.isPresent() && "PAID".equalsIgnoreCase(paymentOpt.get().getPaymentStatus())) {
+            List<PaymentTransaction> txs = paymentOpt.get().getTransactions();
+            if (txs != null) {
+                boolean hasFailed = txs.stream()
+                        .anyMatch(t -> "HOAN_TIEN_THAT_BAI".equalsIgnoreCase(t.getTransactionStatus()));
+                boolean hasSuccess = txs.stream()
+                        .anyMatch(t -> "HOAN_TIEN_THANH_CONG".equalsIgnoreCase(t.getTransactionStatus()));
+                if (hasFailed)
+                    return "FAILED";
+                if (hasSuccess)
+                    return "SUCCESS";
+                return "PROCESSING";
+            }
+        }
+
+        return null;
+    }
+}

@@ -39,8 +39,9 @@ public class OrderMapper {
     private VoucherRepository voucherRepository;
 
     public Order mapToEntity(OrderRequest request, User user, BigDecimal originalAmount,
-                             BigDecimal totalAmount, BigDecimal discountAmount, Integer voucherId) {
-        if (request == null || user == null) return null;
+            BigDecimal totalAmount, BigDecimal discountAmount, Integer voucherId) {
+        if (request == null || user == null)
+            return null;
 
         return Order.builder()
                 .user(user)
@@ -56,11 +57,13 @@ public class OrderMapper {
                 .build();
     }
 
-    public ShopOrder mapToShopOrderEntity(Order order, Shop shop, BigDecimal subtotalAmount, BigDecimal commissionAmount, BigDecimal sellerAmount) {
+    public ShopOrder mapToShopOrderEntity(Order order, Shop shop, BigDecimal subtotalAmount,
+            BigDecimal commissionAmount, BigDecimal sellerAmount) {
         return ShopOrder.builder()
                 .order(order)
                 .shop(shop)
-                .status(order.getPaymentMethod() == PaymentMethod.VNPAY ? ShopOrderStatus.UNPAID : ShopOrderStatus.PENDING)
+                .status(order.getPaymentMethod() == PaymentMethod.VNPAY ? ShopOrderStatus.UNPAID
+                        : ShopOrderStatus.PENDING)
                 .subtotalAmount(subtotalAmount)
                 .commissionAmount(commissionAmount)
                 .sellerAmount(sellerAmount)
@@ -68,7 +71,8 @@ public class OrderMapper {
                 .build();
     }
 
-    public OrderItem mapToOrderItemEntity(ShopOrder shopOrder, Product product, ProductVariant variant, int quantity, BigDecimal price, BigDecimal subtotal) {
+    public OrderItem mapToOrderItemEntity(ShopOrder shopOrder, Product product, ProductVariant variant, int quantity,
+            BigDecimal price, BigDecimal subtotal) {
         return OrderItem.builder()
                 .shopOrder(shopOrder)
                 .product(product)
@@ -80,17 +84,20 @@ public class OrderMapper {
     }
 
     public OrderResponse mapToResponse(Order order) {
-        if (order == null) return null;
+        return mapToResponse(order, null, null);
+    }
 
-        List<ShopOrderResponse> shopOrderResponses = null;
-        if (order.getShopOrders() != null) {
+    public OrderResponse mapToResponse(Order order, String refundStatus, List<ShopOrderResponse> shopOrderResponses) {
+        if (order == null)
+            return null;
+
+        if (shopOrderResponses == null && order.getShopOrders() != null) {
             shopOrderResponses = new ArrayList<>();
             for (ShopOrder so : order.getShopOrders()) {
                 shopOrderResponses.add(mapShopOrderToResponse(so));
             }
         }
 
-        // Lấy voucherCode nếu có
         String voucherCode = null;
         if (order.getVoucherId() != null) {
             voucherCode = voucherRepository.findById(order.getVoucherId())
@@ -115,11 +122,16 @@ public class OrderMapper {
                 .paymentMethod(order.getPaymentMethod())
                 .orderStatus(order.getOrderStatus())
                 .createdAt(order.getCreatedAt())
+                .refundStatus(refundStatus)
                 .shopOrders(shopOrderResponses)
                 .build();
     }
 
     public ShopOrderResponse mapShopOrderToResponse(ShopOrder shopOrder) {
+        return mapShopOrderToResponse(shopOrder, null);
+    }
+
+    public ShopOrderResponse mapShopOrderToResponse(ShopOrder shopOrder, String refundStatus) {
         if (shopOrder == null)
             return null;
 
@@ -131,12 +143,13 @@ public class OrderMapper {
             }
         }
 
-        List<OrderStatusHistoryResponse> historyResponses = shopOrder.getStatusHistories() != null ? 
-                shopOrder.getStatusHistories().stream()
+        List<OrderStatusHistoryResponse> historyResponses = shopOrder.getStatusHistories() != null ? shopOrder
+                .getStatusHistories().stream()
                 .map(history -> OrderStatusHistoryResponse.builder()
                         .oldStatus(history.getOldStatus())
                         .newStatus(history.getNewStatus())
-                        .updatedByFullName(history.getUpdatedBy() != null ? history.getUpdatedBy().getFullName() : "Hệ thống")
+                        .updatedByFullName(
+                                history.getUpdatedBy() != null ? history.getUpdatedBy().getFullName() : "Hệ thống")
                         .createdAt(history.getCreatedAt())
                         .build())
                 .sorted((h1, h2) -> h2.getCreatedAt().compareTo(h1.getCreatedAt()))
@@ -156,12 +169,23 @@ public class OrderMapper {
                 .receiverName(shopOrder.getOrder() != null ? shopOrder.getOrder().getReceiverName() : null)
                 .receiverPhone(shopOrder.getOrder() != null ? shopOrder.getOrder().getReceiverPhone() : null)
                 .shippingAddress(shopOrder.getOrder() != null ? shopOrder.getOrder().getShippingAddress() : null)
-                .customerName(shopOrder.getOrder() != null && shopOrder.getOrder().getUser() != null ? shopOrder.getOrder().getUser().getFullName() : null)
-                .customerPhone(shopOrder.getOrder() != null && shopOrder.getOrder().getUser() != null ? shopOrder.getOrder().getUser().getPhone() : null)
-                .customerEmail(shopOrder.getOrder() != null && shopOrder.getOrder().getUser() != null ? shopOrder.getOrder().getUser().getEmail() : null)
+                .customerName(shopOrder.getOrder() != null && shopOrder.getOrder().getUser() != null
+                        ? shopOrder.getOrder().getUser().getFullName()
+                        : null)
+                .customerPhone(shopOrder.getOrder() != null && shopOrder.getOrder().getUser() != null
+                        ? shopOrder.getOrder().getUser().getPhone()
+                        : null)
+                .customerEmail(shopOrder.getOrder() != null && shopOrder.getOrder().getUser() != null
+                        ? shopOrder.getOrder().getUser().getEmail()
+                        : null)
                 .cancelReason(shopOrder.getCancelReason())
-                .paymentMethod(shopOrder.getOrder() != null && shopOrder.getOrder().getPaymentMethod() != null ? shopOrder.getOrder().getPaymentMethod().name() : null)
-                .voucherDiscount(shopOrder.getOrder() != null && shopOrder.getOrder().getDiscountAmount() != null ? shopOrder.getOrder().getDiscountAmount() : BigDecimal.ZERO)
+                .paymentMethod(shopOrder.getOrder() != null && shopOrder.getOrder().getPaymentMethod() != null
+                        ? shopOrder.getOrder().getPaymentMethod().name()
+                        : null)
+                .voucherDiscount(shopOrder.getOrder() != null && shopOrder.getOrder().getDiscountAmount() != null
+                        ? shopOrder.getOrder().getDiscountAmount()
+                        : BigDecimal.ZERO)
+                .refundStatus(refundStatus)
                 .build();
     }
 
@@ -170,7 +194,8 @@ public class OrderMapper {
             return null;
 
         String imageUrl = null;
-        if (item.getVariant() != null && item.getVariant().getImageUrl() != null && !item.getVariant().getImageUrl().isEmpty()) {
+        if (item.getVariant() != null && item.getVariant().getImageUrl() != null
+                && !item.getVariant().getImageUrl().isEmpty()) {
             imageUrl = item.getVariant().getImageUrl();
         } else if (item.getProduct().getImages() != null && !item.getProduct().getImages().isEmpty()) {
             imageUrl = "/api/public/images/" + item.getProduct().getImages().get(0).getImageId();
@@ -198,7 +223,8 @@ public class OrderMapper {
                 .quantity(item.getQuantity())
                 .price(item.getPrice())
                 .subtotal(item.getSubtotal())
-                .reviewed(reviewRepository != null && reviewRepository.existsByOrderItemOrderItemId(item.getOrderItemId()))
+                .reviewed(reviewRepository != null
+                        && reviewRepository.existsByOrderItemOrderItemId(item.getOrderItemId()))
                 .build();
     }
 

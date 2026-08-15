@@ -29,5 +29,6 @@ public class OrderResponse {
     private PaymentMethod paymentMethod;
     private OrderStatus orderStatus;
     private LocalDateTime createdAt;
+    private String refundStatus;
     private List<ShopOrderResponse> shopOrders;
 }

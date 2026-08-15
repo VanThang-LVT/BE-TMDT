@@ -23,4 +23,6 @@ public interface ProductService {
     void trackProductView(Integer productId, Integer userId);
     List<ProductResponse> getRecentlyViewedProducts(Integer userId);
     List<ProductResponse> getTopSellingProducts(int limit);
+    List<ProductResponse> getTopSellingProductsByShop(Integer shopId, int limit);
+    List<ProductResponse> getTopSellingProductsBySeller(Integer userId, int limit);
 }
