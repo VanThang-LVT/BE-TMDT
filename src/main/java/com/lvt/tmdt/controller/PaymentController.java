@@ -43,7 +43,7 @@ public class PaymentController {
 
     @GetMapping("/create_payment")
     public ResponseEntity<?> createPayment(HttpServletRequest request,
-                                           @RequestParam("amount") long amount,
+                                           @RequestParam("amount") double amount,
                                            @RequestParam("orderId") String orderId) throws UnsupportedEncodingException {
 
         Order order = orderRepository.findById(Long.parseLong(orderId)).orElse(null);
@@ -64,7 +64,7 @@ public class PaymentController {
             return ResponseEntity.badRequest().body(response);
         }
 
-        long vnpAmount = amount * 100L;
+        long vnpAmount = Math.round(amount) * 100L;
 
         Map<String, String> vnp_Params = new HashMap<>();
         vnp_Params.put("vnp_Version", VNPayConfig.vnp_Version);
@@ -163,7 +163,7 @@ public class PaymentController {
                 Order order = orderRepository.findById(orderId).orElse(null);
 
                 if (order != null) {
-                    long orderTotalAmount = order.getTotalAmount().longValue() * 100L;
+                    long orderTotalAmount = Math.round(order.getTotalAmount().doubleValue()) * 100L;
                     boolean checkAmount = (vnpAmount == orderTotalAmount);
 
                     if (checkAmount) {

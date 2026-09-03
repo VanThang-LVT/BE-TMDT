@@ -107,14 +107,14 @@ public class VoucherServiceImpl implements VoucherService {
         BigDecimal discount;
         if (voucher.getDiscountType() == DiscountType.PERCENTAGE) {
             discount = orderAmount.multiply(voucher.getDiscountValue())
-                    .divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
+                    .divide(BigDecimal.valueOf(100), 0, RoundingMode.HALF_UP);
             if (voucher.getMaxDiscountAmount() != null) {
                 discount = discount.min(voucher.getMaxDiscountAmount());
             }
         } else {
             discount = voucher.getDiscountValue();
         }
-        return discount.min(orderAmount);
+        return discount.min(orderAmount).setScale(0, RoundingMode.HALF_UP);
     }
 
     @Override

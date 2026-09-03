@@ -4,10 +4,7 @@ import com.lvt.tmdt.config.VNPayConfig;
 import com.lvt.tmdt.dto.request.OrderRequest;
 import com.lvt.tmdt.dto.response.OrderResponse;
 import com.lvt.tmdt.entity.*;
-import com.lvt.tmdt.enums.CommissionStatus;
-import com.lvt.tmdt.enums.PaymentMethod;
-import com.lvt.tmdt.enums.ShopOrderStatus;
-import com.lvt.tmdt.enums.OrderStatus;
+import com.lvt.tmdt.enums.*;
 import com.lvt.tmdt.dto.response.ShopOrderResponse;
 import com.lvt.tmdt.dto.response.AdminReconciliationResponse;
 import com.lvt.tmdt.dto.response.SellerReconciliationResponse;
@@ -130,7 +127,7 @@ public class OrderServiceImpl implements OrderService {
         return orderMapper.mapToResponse(savedOrder, parentRefundStatus, shopOrderResponses);
     }
 
-    // Inner class truyền dữ liệu giữa các private methods
+    // Truyền dữ liệu giữa các private methods
     private static class OrderTotalsResult {
         final Map<Shop, List<CartItem>> itemsByShop;
         final Map<Shop, BigDecimal> shopSubtotals;
@@ -201,7 +198,7 @@ public class OrderServiceImpl implements OrderService {
             return null;
         }
         Voucher voucher = voucherRepository.findById(voucherId)
-                .filter(v -> v.getStatus() == com.lvt.tmdt.enums.VoucherStatus.ACTIVE &&
+                .filter(v -> v.getStatus() == VoucherStatus.ACTIVE &&
                         v.getStartDate().isBefore(LocalDateTime.now()) &&
                         v.getEndDate().isAfter(LocalDateTime.now()) &&
                         v.getUsedQuantity() < v.getQuantity() &&
@@ -776,7 +773,9 @@ public class OrderServiceImpl implements OrderService {
         ShopOrder shopOrder = shopOrderRepository.findById(shopOrderId)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đơn hàng"));
 
-        if (shopOrder.getStatus() == ShopOrderStatus.COMPLETED || shopOrder.getStatus() == ShopOrderStatus.CANCELLED) {
+        if (shopOrder.getStatus() == ShopOrderStatus.COMPLETED
+                || shopOrder.getStatus() == ShopOrderStatus.CANCELLED
+                || shopOrder.getStatus() == ShopOrderStatus.SHIPPING) {
             throw new IllegalArgumentException("Không thể huỷ đơn hàng ở trạng thái này");
         }
 
